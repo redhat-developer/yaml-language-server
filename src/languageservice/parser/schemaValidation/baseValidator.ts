@@ -1132,7 +1132,7 @@ export abstract class BaseValidator {
   ): void {
     if (schema.uniqueItems === true) {
       const values = getNodeValue(node);
-      const duplicates = Array.isArray(values) && values.some((v, i) => i !== values.lastIndexOf(v));
+      const duplicates = Array.isArray(values) && values.some((v, i) => values.findIndex((other) => equals(v, other)) !== i);
       if (duplicates) {
         validationResult.problems.push({
           location: { offset: node.offset, length: node.length },

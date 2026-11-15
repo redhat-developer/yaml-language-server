@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { describe, it, before, after, afterEach } from 'node:test';
+import { describe, it, before, after, beforeEach, afterEach } from 'node:test';
 import type { TestCustomSchemaProvider } from './utils/testHelper.js';
 import { SCHEMA_ID, setupLanguageService, setupSchemaIDTextDocument, getDiagnosticMessage } from './utils/testHelper.js';
 import { createDiagnosticWithData, createExpectedError } from './utils/verifyError.js';
@@ -879,6 +879,49 @@ describe('Validation Tests', () => {
           `file:///${SCHEMA_ID}`
         )
       );
+    });
+  });
+
+  describe('uniqueItems tests', () => {
+    beforeEach(() => {
+      schemaProvider.addSchema(SCHEMA_ID, {
+        type: 'array',
+        uniqueItems: true,
+      });
+    });
+
+    it('reports duplicate scalar items', async () => {
+      const result = await parseSetup('- a\n- b\n- a');
+      assert.equal(result.length, 1);
+      assert.equal(result[0].message, 'Array has duplicate items.');
+    });
+
+    it('reports duplicate object items', async () => {
+      const result = await parseSetup('- a: 1\n- a: 1');
+      assert.equal(result.length, 1);
+      assert.equal(result[0].message, 'Array has duplicate items.');
+    });
+
+    it('reports duplicate object items regardless of key order', async () => {
+      const result = await parseSetup('- a: 1\n  b: 2\n- b: 2\n  a: 1');
+      assert.equal(result.length, 1);
+      assert.equal(result[0].message, 'Array has duplicate items.');
+    });
+
+    it('reports duplicate array items', async () => {
+      const result = await parseSetup('- [1, 2]\n- [1, 2]');
+      assert.equal(result.length, 1);
+      assert.equal(result[0].message, 'Array has duplicate items.');
+    });
+
+    it('does not report distinct object and array items', async () => {
+      const result = await parseSetup('- a: 1\n- a: 2\n- b: 1\n- [1, 2]\n- [2, 1]\n- [1]');
+      assert.equal(result.length, 0);
+    });
+
+    it('does not report items of different types', async () => {
+      const result = await parseSetup('- 1\n- "1"\n- [1]\n- {1: 1}');
+      assert.equal(result.length, 0);
     });
   });
 
