@@ -16,7 +16,8 @@ import type { LanguageService, LanguageSettings, SchemaConfiguration } from '../
 import { SchemaPriority } from '../src/index.js';
 import { SettingsHandler } from '../src/languageserver/handlers/settingsHandlers.js';
 import type { ValidationHandler } from '../src/languageserver/handlers/validationHandlers.js';
-import { EMPTY_SCHEMA_URL } from '../src/languageservice/utils/schemaUrls.js';
+import { EMPTY_SCHEMA_URL, JSON_SCHEMASTORE_URL } from '../src/languageservice/utils/schemaUrls.js';
+import { VSCodeContentRequest } from '../src/requestTypes.js';
 import type { Telemetry } from '../src/languageservice/telemetry.js';
 import { SettingsState } from '../src/yamlSettings.js';
 import {
@@ -262,6 +263,74 @@ describe('Settings Handlers Tests', () => {
 
       await settingsHandler.pullConfiguration();
       expect(settingsState.kubernetesVersion).to.equal(undefined);
+    });
+  });
+
+  describe('SchemaStore catalog requests', () => {
+    const catalog = JSON.stringify({
+      schemas: [{ name: 'YAML config', fileMatch: ['*.yaml', '*.json'], url: 'https://example.com/schema.json' }],
+    });
+
+    it('should use client content requests when supported', async () => {
+      settingsState.useVSCodeContentRequest = true;
+      const sendRequest = mock.fn(() => Promise.resolve(catalog));
+      connection.sendRequest = sendRequest;
+      workspaceStub.getConfiguration.mock.mockImplementation(() => Promise.resolve([{}, {}, {}, {}]));
+      const settingsHandler = new SettingsHandler(
+        connection,
+        languageService,
+        settingsState,
+        validationHandler as ValidationHandler,
+        {} as Telemetry
+      );
+
+      await settingsHandler.pullConfiguration();
+
+      assert.deepEqual(
+        {
+          requests: sendRequest.mock.calls.map((call) => call.arguments),
+          directRequests: xhrStub.mock.callCount(),
+          schemas: settingsState.schemaStoreSettings,
+        },
+        {
+          requests: [[VSCodeContentRequest.type, JSON_SCHEMASTORE_URL]],
+          directRequests: 0,
+          schemas: [
+            {
+              uri: 'https://example.com/schema.json',
+              fileMatch: ['*.yaml'],
+              priority: SchemaPriority.SchemaStore,
+              name: 'YAML config',
+              description: undefined,
+              versions: undefined,
+            },
+          ],
+        }
+      );
+    });
+
+    it('should request compressed catalogs directly when client content requests are unsupported', async () => {
+      const catalogUrl = 'https://example.com/catalog.json';
+      xhrStub.mock.mockImplementation(() =>
+        Promise.resolve({ status: 200, headers: {}, body: undefined, responseText: catalog })
+      );
+      workspaceStub.getConfiguration.mock.mockImplementation(() =>
+        Promise.resolve([{ schemaStore: { enable: true, url: catalogUrl } }, {}, {}, {}])
+      );
+      const settingsHandler = new SettingsHandler(
+        connection,
+        languageService,
+        settingsState,
+        validationHandler as ValidationHandler,
+        {} as Telemetry
+      );
+
+      await settingsHandler.pullConfiguration();
+
+      assert.deepEqual(
+        xhrStub.mock.calls.map((call) => call.arguments),
+        [[{ url: catalogUrl, headers: { 'Accept-Encoding': 'gzip, deflate' } }]]
+      );
     });
   });
 

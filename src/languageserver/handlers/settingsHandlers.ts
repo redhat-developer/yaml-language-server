@@ -12,7 +12,7 @@ import { checkSchemaURI, EMPTY_SCHEMA_URL, isKubernetes, JSON_SCHEMASTORE_URL } 
 import { equals } from '../../languageservice/utils/objects.js';
 import type { LanguageService, LanguageSettings, SchemasSettings } from '../../languageservice/yamlLanguageService.js';
 import { SchemaPriority } from '../../languageservice/yamlLanguageService.js';
-import { SchemaSelectionRequests } from '../../requestTypes.js';
+import { SchemaSelectionRequests, VSCodeContentRequest } from '../../requestTypes.js';
 import type { Settings, SettingsState } from '../../yamlSettings.js';
 import type { Telemetry } from '../../languageservice/telemetry.js';
 import type { ValidationHandler } from './validationHandlers.js';
@@ -242,14 +242,16 @@ export class SettingsHandler {
    */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private async getSchemaStoreMatchingSchemas(schemaStoreUrl: string): Promise<{ schemas: any[] }> {
-    const response = await requestLight.xhr({ url: schemaStoreUrl });
+    const content = this.yamlSettings.useVSCodeContentRequest
+      ? await this.connection.sendRequest(VSCodeContentRequest.type, schemaStoreUrl)
+      : (await requestLight.xhr({ url: schemaStoreUrl, headers: { 'Accept-Encoding': 'gzip, deflate' } })).responseText;
 
     const languageSettings = {
       schemas: [],
     };
 
     // Parse the schema store catalog as JSON
-    const schemas = JSON.parse(response.responseText);
+    const schemas = JSON.parse(content);
 
     for (const schemaIndex in schemas.schemas) {
       const schema = schemas.schemas[schemaIndex];
