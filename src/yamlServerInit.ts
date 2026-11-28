@@ -56,6 +56,9 @@ export class YAMLServerInit {
   async connectionInitialized(params: InitializeParams): Promise<InitializeResult> {
     this.yamlSettings.locale = params.locale || 'en';
     this.yamlSettings.capabilities = params.capabilities;
+    if (params.initializationOptions?.schemaContentRequest === true) {
+      this.yamlSettings.useVSCodeContentRequest = true;
+    }
     this.languageService = getCustomLanguageService({
       schemaRequestService: this.schemaRequestService,
       workspaceContext: this.workspaceContext,

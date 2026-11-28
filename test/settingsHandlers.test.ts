@@ -6,6 +6,10 @@
 import { describe, it, beforeEach, afterEach, mock } from 'node:test';
 import type { Mock } from 'node:test';
 import assert from 'node:assert/strict';
+import { PassThrough } from 'node:stream';
+import { createConnection, StreamMessageReader, StreamMessageWriter } from 'vscode-languageserver/node';
+import { workspaceContext } from '../src/languageservice/services/schemaRequestHandler.js';
+import { YAMLServerInit } from '../src/yamlServerInit.js';
 
 import * as chai from 'chai';
 import request from 'request-light';
@@ -269,6 +273,39 @@ describe('Settings Handlers Tests', () => {
   describe('SchemaStore catalog requests', () => {
     const catalog = JSON.stringify({
       schemas: [{ name: 'YAML config', fileMatch: ['*.yaml', '*.json'], url: 'https://example.com/schema.json' }],
+    });
+
+    it('should use client content requests for the first configuration when advertised during initialization', async () => {
+      const input = new PassThrough();
+      const output = new PassThrough();
+      const clientConnection = createConnection(new StreamMessageReader(input), new StreamMessageWriter(output));
+      const state = new SettingsState();
+      const sendRequest = mock.method(clientConnection, 'sendRequest', () => Promise.resolve(catalog));
+      mock.method(clientConnection.workspace, 'getConfiguration', () => Promise.resolve([{}, {}, {}, {}]));
+      const server = new YAMLServerInit(clientConnection, state, workspaceContext, async () => '{}', {} as Telemetry);
+
+      try {
+        await server.connectionInitialized({
+          processId: null,
+          rootUri: null,
+          capabilities: {},
+          initializationOptions: { schemaContentRequest: true },
+        });
+        await server.settingsHandler.pullConfiguration();
+
+        assert.deepEqual(
+          {
+            supported: state.useVSCodeContentRequest,
+            requests: sendRequest.mock.calls.map((call) => call.arguments),
+            directRequests: xhrStub.mock.callCount(),
+          },
+          { supported: true, requests: [[VSCodeContentRequest.type, JSON_SCHEMASTORE_URL]], directRequests: 0 }
+        );
+      } finally {
+        clientConnection.dispose();
+        input.destroy();
+        output.destroy();
+      }
     });
 
     it('should use client content requests when supported', async () => {
