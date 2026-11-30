@@ -3221,22 +3221,37 @@ describe('Auto Completion Tests', () => {
         expect(customTagLabels(result)).to.have.members(['!Ref', '!Sub']);
       });
 
+      it('Should offer custom tags in a flow sequence', async () => {
+        const content = 'key: [!R';
+        const result = await parseSetup(content, content.length);
+        expect(customTagLabels(result)).to.have.members(['!Ref', '!Sub']);
+      });
+
+      it('Should offer custom tags in a block sequence', async () => {
+        const content = 'key:\n  - !R';
+        const result = await parseSetup(content, content.length);
+        expect(customTagLabels(result)).to.have.members(['!Ref', '!Sub']);
+      });
+
       it('Should not offer custom tags when typing a plain word after a tag', async () => {
         const content = 'key: !Ref MyBu';
         const result = await parseSetup(content, content.length);
         expect(customTagLabels(result)).to.be.empty;
+        expect(result.items).to.be.empty;
       });
 
       it('Should not offer custom tags when typing a plain word', async () => {
         const content = 'key: abc';
         const result = await parseSetup(content, content.length);
         expect(customTagLabels(result)).to.be.empty;
+        expect(result.items).to.be.empty;
       });
 
       it('Should not offer custom tags inside a comment', async () => {
         const content = '# !R';
         const result = await parseSetup(content, content.length);
         expect(customTagLabels(result)).to.be.empty;
+        expect(result.items).to.be.empty;
       });
     });
     it('Should function when settings are undefined', async () => {
