@@ -1543,9 +1543,7 @@ export abstract class BaseValidator {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     _options: Options,
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    _seenKeys?: Record<string, ASTNode>,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    _unprocessedProperties?: string[]
+    _seenKeys?: Record<string, ASTNode>
   ): void {
     // no-op in draft-07
   }
