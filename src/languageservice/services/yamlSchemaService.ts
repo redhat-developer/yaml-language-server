@@ -4,8 +4,6 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import type { AnySchemaObject, DefinedError, ErrorObject, ValidateFunction } from 'ajv';
-import type { Localize } from 'ajv-i18n/localize/types.js';
 import type { DiagnosticRelatedInformation } from 'vscode-languageserver-types';
 
 import type { JSONSchemaDescription, JSONSchemaDescriptionExt } from '../../requestTypes.js';
@@ -19,11 +17,6 @@ import type { SchemaVersions } from '../yamlTypes.js';
 
 import * as path from 'path';
 import * as l10n from '@vscode/l10n';
-import Ajv from 'ajv';
-import Ajv2019 from 'ajv/dist/2019.js';
-import Ajv2020 from 'ajv/dist/2020.js';
-import Ajv4 from 'ajv-draft-04';
-import ajvLocalizers from 'ajv-i18n';
 import * as Json from 'jsonc-parser';
 import picomatch from 'picomatch';
 import { Range } from 'vscode-languageserver-types';
@@ -31,31 +24,23 @@ import { URI } from 'vscode-uri';
 import { parse } from 'yaml';
 
 import { getDollarSchema } from './dollarUtils.js';
+import {
+  bundledMetaSchemas,
+  isBundledMetaSchema,
+  metaSchemaDrafts,
+  metaSchemaUris,
+  validateAgainstMetaSchema,
+} from './metaSchemas/index.js';
 import { getSchemaFromModeline } from './modelineUtil.js';
 import { ErrorCode, SchemaDraft } from '../jsonLanguageTypes.js';
 import { asSchema } from '../parser/schemaValidation/baseValidator.js';
 import { SchemaPriority } from '../yamlLanguageService.js';
 import { autoDetectKubernetesSchema } from './k8sSchemaUtil.js';
-import { CRD_CATALOG_URL, EMPTY_SCHEMA_URL, isKubernetes } from '../utils/schemaUrls.js';
+import { CRD_CATALOG_URL, EMPTY_SCHEMA_URL, isKubernetes, normalizeId, normalizeSchemaDraftUri } from '../utils/schemaUrls.js';
 import * as Strings from '../utils/strings.js';
-
-const ajv4 = new Ajv4.default({ allErrors: true });
-const ajv7 = new Ajv.default({ allErrors: true });
-const ajv2019 = new Ajv2019.default({ allErrors: true });
-const ajv2020 = new Ajv2020.default({ allErrors: true });
-
-const schema04Validator = getDefaultMetaSchemaValidator(ajv4);
-const schema07Validator = getDefaultMetaSchemaValidator(ajv7);
-const schema2019Validator = getDefaultMetaSchemaValidator(ajv2019);
-const schema2020Validator = getDefaultMetaSchemaValidator(ajv2020);
 
 const schemaDraftCache = new Map<string, SchemaDraft>();
 const schemaDraftInFlight = new Map<string, Promise<SchemaDraft>>();
-
-const AJV_LOCALE_ALIASES = new Map<string, string>([
-  ['zh-cn', 'zh'],
-  ['zh-tw', 'zh-TW'],
-]);
 
 const PATH_SEP = '/';
 
@@ -713,7 +698,7 @@ export class YAMLSchemaService implements IJSONSchemaService {
      * ----------------------------
      */
     const _loadSchema = this.loadSchema.bind(this);
-    const ajvErrorLocale = this.yamlSettings?.locale;
+    const _resolveMetaSchema = (uri: string): PromiseLike<ResolvedSchema> => this.getOrAddSchemaHandle(uri).getResolvedSchema();
     async function _metaValidateSchemaNode(node: JSONSchema, hasNestedSchema: boolean): Promise<void> {
       if (!node || typeof node !== 'object') return;
       const schemaDraft = await pickSchemaDraft(node.$schema, _loadSchema);
@@ -721,8 +706,11 @@ export class YAMLSchemaService implements IJSONSchemaService {
         node._schemaDraft = schemaDraft;
       }
 
-      const validator = pickMetaValidator(schemaDraft);
-      if (!validator) return;
+      // Return only after setting _schemaDraft above: the validators need it for draft-specific keyword semantics.
+      // Skip the bundled meta-schemas themselves, including copies inlined through $ref: each declares itself as its
+      // $schema, so validating one would wait on its own unresolved handle, and they are cyclic once resolved.
+      const metaSchemaUri = metaSchemaUris.get(schemaDraft);
+      if (!metaSchemaUri || isBundledMetaSchema(node)) return;
 
       let toValidate = node;
       if (hasNestedSchema) {
@@ -734,23 +722,24 @@ export class YAMLSchemaService implements IJSONSchemaService {
         toValidate = _cloneSchema(node, new Map(), stopAtDialectBoundary) as JSONSchema;
       }
 
-      let valid = false;
+      const metaSchema = await _resolveMetaSchema(metaSchemaUri);
+      if (metaSchema.errors.length) {
+        console.warn(l10n.t("Schema '{0}' could not be fully validated: {1}", loc, metaSchema.errors[0].message));
+        return;
+      }
+
+      let errors: string[];
       try {
-        valid = validator(toValidate);
+        errors = validateAgainstMetaSchema(toValidate, metaSchema.schema, schemaURL);
       } catch (e) {
-        // AJV overflows on recursive/cyclic schemas; attempt to degrade gracefully
+        // A cyclic schema (recursive YAML aliases) cannot be serialized for validation.
         console.warn(l10n.t("Schema '{0}' could not be fully validated: {1}", loc, e.message));
         return;
       }
-      if (!valid) {
-        localizeAjvErrors(validator.errors, ajvErrorLocale);
-        const errs: string[] = [];
-        for (const err of validator.errors as DefinedError[]) {
-          errs.push(`${err.instancePath} : ${err.message}`);
-        }
+      if (errors.length) {
         resolveErrors.push(
           toDiagnostic(
-            l10n.t("Schema '{0}' is not valid: {1}", loc, `\n${errs.join('\n')}`),
+            l10n.t("Schema '{0}' is not valid: {1}", loc, `\n${errors.join('\n')}`),
             ErrorCode.SchemaResolveError,
             schemaURL
           )
@@ -833,6 +822,8 @@ export class YAMLSchemaService implements IJSONSchemaService {
     // resolve relative URI against base URI
     // e.g. resolve "./foo.json" against "http://example.com/bar.json" => "http://example.com/foo.json"
     const _resolveAgainstBase = (baseUri: string, ref: string): string => {
+      // References inside the bundled meta-schemas (e.g. "meta/core") stay within json-schema.org, whatever the client resolver does
+      if (bundledMetaSchemas.has(normalizeSchemaDraftUri(baseUri))) return new URL(ref, baseUri).toString();
       if (this.contextService) return this.contextService.resolveRelativePath(ref, baseUri);
       return normalizeId(ref);
     };
@@ -1103,7 +1094,11 @@ export class YAMLSchemaService implements IJSONSchemaService {
 
       const resolvedUri = _resolveRefUri(parentSchemaURL, uri);
       const embeddedTarget = resourceIndexByUri.get(resolvedUri)?.root;
-      const localSiblingUri = embeddedTarget ? undefined : _resolveLocalSiblingFromRemoteUri(parentSchemaSourceUri, resolvedUri);
+      // The bundle is authoritative for the meta-schemas, so don't look for a local copy first
+      const localSiblingUri =
+        embeddedTarget || bundledMetaSchemas.has(normalizeSchemaDraftUri(resolvedUri))
+          ? undefined
+          : _resolveLocalSiblingFromRemoteUri(parentSchemaSourceUri, resolvedUri);
       const targetUris = localSiblingUri && localSiblingUri !== resolvedUri ? [localSiblingUri, resolvedUri] : [resolvedUri];
       return _resolveByUri(targetUris);
     };
@@ -1805,6 +1800,11 @@ export class YAMLSchemaService implements IJSONSchemaService {
   }
 
   async loadSchema(schemaUri: string): Promise<UnresolvedSchema> {
+    const bundledMetaSchema = bundledMetaSchemas.get(normalizeSchemaDraftUri(schemaUri));
+    if (bundledMetaSchema) {
+      // Serve the JSON Schema meta-schemas from the bundle, without a request. Copy them: resolving adds bookkeeping fields.
+      return new UnresolvedSchema(structuredClone(bundledMetaSchema) as JSONSchema);
+    }
     const requestService = this.requestService;
     let probablyYaml = false;
     try {
@@ -2030,84 +2030,14 @@ function getLineAndColumnFromOffset(text: string, offset: number): { line: numbe
   return { line, column };
 }
 
-const jsonSchemaHttpPrefix = `http://json-schema.org/`;
-const jsonSchemaHttpsPrefix = `https://json-schema.org/`;
-
-// Copied from vscode-json-languageservice@6.0.0-next.1
-// Source: https://github.com/microsoft/vscode-json-languageservice/blob/810471bbb462bb6b87351c2232e209a3bb4062ca/src/parser/jsonParser.ts
-function normalizeId(id: string): string {
-  // use the https prefix for the old json-schema.org meta schemas
-  // See https://github.com/microsoft/vscode/issues/195189
-  if (id.startsWith(jsonSchemaHttpPrefix)) {
-    id = jsonSchemaHttpsPrefix + id.substring(jsonSchemaHttpPrefix.length);
-  }
-  // remove trailing '#', normalize drive capitalization
-  try {
-    return URI.parse(id).toString(true);
-  } catch {
-    return id;
-  }
-}
-
-function normalizeSchemaDraftUri(uri: string | AnySchemaObject | undefined): string {
-  if (!uri) return '';
-
-  let s: string;
-  if (typeof uri === 'string') {
-    s = uri;
-  } else {
-    s = uri.$id || uri.id || '';
-  }
-  s = s.trim();
-
-  // strips fragment (# or #/something)
-  const hash = s.indexOf('#');
-  s = hash === -1 ? s : s.slice(0, hash);
-  return normalizeId(s).replace(/\/+$/g, '');
-}
-
-function knownSchemaDraftFromUri(schemaUri?: string): SchemaDraft | undefined {
-  if (schemaUri === normalizeSchemaDraftUri(ajv4.defaultMeta())) return SchemaDraft.v4;
-  if (schemaUri === normalizeSchemaDraftUri(ajv7.defaultMeta())) return SchemaDraft.v7;
-  if (schemaUri === normalizeSchemaDraftUri(ajv2019.defaultMeta())) return SchemaDraft.v2019_09;
-  if (schemaUri === normalizeSchemaDraftUri(ajv2020.defaultMeta())) return SchemaDraft.v2020_12;
-  return undefined;
-}
-
-function getAjvLocalizer(locale?: string): Localize | undefined {
-  if (!locale) return undefined;
-
-  const lowerLocale = locale.trim().toLowerCase();
-  const aliasedLocale = AJV_LOCALE_ALIASES.get(lowerLocale);
-
-  return ajvLocalizers[locale] || ajvLocalizers[lowerLocale] || (aliasedLocale ? ajvLocalizers[aliasedLocale] : undefined);
-}
-
-function localizeAjvErrors(errors: ErrorObject[] | null | undefined, locale?: string): void {
-  const localizer = getAjvLocalizer(locale) || ajvLocalizers.default.en;
-  localizer(errors);
-}
-
-function getDefaultMetaSchemaValidator(ajv: {
-  defaultMeta(): string | AnySchemaObject | undefined;
-  getSchema(keyRef: string): ValidateFunction | undefined;
-}): ValidateFunction {
-  const defaultMeta = ajv.defaultMeta() as string;
-  const validator = ajv.getSchema(defaultMeta);
-  if (validator) {
-    return validator;
-  }
-  throw new Error(`Unable to resolve default JSON meta-schema validator`);
-}
-
 async function pickSchemaDraft(
   $schema: string | undefined,
   loadSchema?: (uri: string) => Promise<UnresolvedSchema>
 ): Promise<SchemaDraft> {
   if (!$schema) return undefined;
-  const s = normalizeSchemaDraftUri($schema || '');
+  const s = normalizeSchemaDraftUri($schema);
 
-  const schemaDraft = knownSchemaDraftFromUri(s);
+  const schemaDraft = metaSchemaDrafts.get(s);
   if (schemaDraft) return schemaDraft;
 
   // cache custom dialect result
@@ -2127,9 +2057,7 @@ async function pickSchemaDraft(
     if (meta.errors?.length) return undefined;
     const metaSchema = meta.schema;
     if (!metaSchema || typeof metaSchema !== 'object') return undefined;
-    const metaSchemaDraft = knownSchemaDraftFromUri(metaSchema.$schema);
-    if (metaSchemaDraft) return metaSchemaDraft;
-    return undefined;
+    return metaSchemaDrafts.get(normalizeSchemaDraftUri(metaSchema.$schema));
   })();
 
   schemaDraftInFlight.set(s, promise);
@@ -2139,21 +2067,5 @@ async function pickSchemaDraft(
     return result;
   } finally {
     schemaDraftInFlight.delete(s);
-  }
-}
-
-function pickMetaValidator(schemaDraft: SchemaDraft): ValidateFunction | undefined {
-  switch (schemaDraft) {
-    case SchemaDraft.v4:
-      return schema04Validator;
-    case SchemaDraft.v7:
-      return schema07Validator;
-    case SchemaDraft.v2019_09:
-      return schema2019Validator;
-    case SchemaDraft.v2020_12:
-      return schema2020Validator;
-    default:
-      // don't meta-validate unknown schema URI
-      return undefined;
   }
 }

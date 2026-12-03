@@ -520,7 +520,7 @@ address:
           expect(failResult).to.have.length(1);
           expect(failResult[0].message).to.include('is not valid:');
           expect(failResult[0].message).to.include(SCHEMA_ID);
-          expect(failResult[0].message).to.include('exclusiveMinimum : must be boolean');
+          expect(failResult[0].message).to.include('/exclusiveMinimum : Incorrect type. Expected "boolean".');
         });
 
         it('draft-2020 root with draft-07 subschema', async () => {
@@ -544,7 +544,7 @@ address:
           expect(failResult).to.have.length(1);
           expect(failResult[0].message).to.include('is not valid:');
           expect(failResult[0].message).to.include(SCHEMA_ID);
-          expect(failResult[0].message).to.include('exclusiveMinimum : must be number');
+          expect(failResult[0].message).to.include('/exclusiveMinimum : Incorrect type. Expected "number".');
         });
       });
     });
