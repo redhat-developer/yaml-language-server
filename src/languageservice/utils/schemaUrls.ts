@@ -86,3 +86,39 @@ function addInnerSchemaUrls(schemas: JSONSchemaRef[], result: Map<string, JSONSc
     }
   }
 }
+
+const jsonSchemaHttpPrefix = `http://json-schema.org/`;
+const jsonSchemaHttpsPrefix = `https://json-schema.org/`;
+
+// Copied from vscode-json-languageservice@6.0.0-next.1
+// Source: https://github.com/microsoft/vscode-json-languageservice/blob/810471bbb462bb6b87351c2232e209a3bb4062ca/src/parser/jsonParser.ts
+export function normalizeId(id: string): string {
+  // use the https prefix for the old json-schema.org meta schemas
+  // See https://github.com/microsoft/vscode/issues/195189
+  if (id.startsWith(jsonSchemaHttpPrefix)) {
+    id = jsonSchemaHttpsPrefix + id.substring(jsonSchemaHttpPrefix.length);
+  }
+  // remove trailing '#', normalize drive capitalization
+  try {
+    return URI.parse(id).toString(true);
+  } catch {
+    return id;
+  }
+}
+
+export function normalizeSchemaDraftUri(uri: string | JSONSchema | undefined): string {
+  if (!uri) return '';
+
+  let s: string;
+  if (typeof uri === 'string') {
+    s = uri;
+  } else {
+    s = uri.$id || uri.id || '';
+  }
+  s = s.trim();
+
+  // strips fragment (# or #/something)
+  const hash = s.indexOf('#');
+  s = hash === -1 ? s : s.slice(0, hash);
+  return normalizeId(s).replace(/\/+$/g, '');
+}
