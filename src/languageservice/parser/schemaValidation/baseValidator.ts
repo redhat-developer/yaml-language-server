@@ -313,6 +313,10 @@ export interface Options {
   disableAdditionalProperties: boolean;
   uri: string;
   callFromAutoComplete?: boolean;
+  /** Whether `format` is asserted. Defaults to true. */
+  validateFormats?: boolean;
+  /** Whether a `<<` key is a YAML merge key. Defaults to true. */
+  mergeKeys?: boolean;
   createValidator: (schemaDraft: SchemaDraft) => BaseValidator;
 }
 
@@ -323,7 +327,7 @@ interface IValidationMatch {
 }
 
 export abstract class BaseValidator {
-  protected collectSeenKeys(node: ObjectASTNode): Record<string, ASTNode> {
+  protected collectSeenKeys(node: ObjectASTNode, options: Options): Record<string, ASTNode> {
     const seenKeys: Record<string, ASTNode> = Object.create(null);
     const unprocessedNodes: PropertyASTNode[] = [...node.properties];
 
@@ -333,7 +337,7 @@ export abstract class BaseValidator {
       const key = propertyNode.keyNode.value;
 
       // YAML merge key "<<"
-      if (key === '<<' && propertyNode.valueNode) {
+      if (key === '<<' && propertyNode.valueNode && options.mergeKeys !== false) {
         const valueNode = propertyNode.valueNode;
 
         switch (valueNode.type) {
@@ -482,7 +486,7 @@ export abstract class BaseValidator {
         this.validateArrayNode(node as ArrayASTNode, schema, originalSchema, validationResult, matchingSchemas, options);
         break;
       case 'string':
-        this.validateStringNode(node as StringASTNode, schema, originalSchema, validationResult);
+        this.validateStringNode(node as StringASTNode, schema, originalSchema, validationResult, options);
         break;
       case 'number':
         this.validateNumberNode(node as NumberASTNode, schema, originalSchema, validationResult);
@@ -511,7 +515,7 @@ export abstract class BaseValidator {
 
     // unevaluatedProperties must run AFTER validateGenericNode() (allOf/$ref/anyOf/oneOf/if/then/else/not)
     if (node.type === 'object') {
-      const seenKeys = this.collectSeenKeys(node as ObjectASTNode);
+      const seenKeys = this.collectSeenKeys(node as ObjectASTNode, options);
       this.applyUnevaluatedProperties(
         node as ObjectASTNode,
         schema,
@@ -819,7 +823,8 @@ export abstract class BaseValidator {
     node: StringASTNode,
     schema: JSONSchema,
     originalSchema: JSONSchema,
-    validationResult: ValidationResult
+    validationResult: ValidationResult,
+    options: Options
   ): void {
     const value = node.value;
     const length = [...value].length;
@@ -868,7 +873,7 @@ export abstract class BaseValidator {
       }
     }
 
-    if (schema.format) {
+    if (schema.format && options.validateFormats !== false) {
       switch (schema.format) {
         case 'uri':
         case 'uri-reference': {
@@ -1133,7 +1138,9 @@ export abstract class BaseValidator {
   ): void {
     if (schema.uniqueItems === true) {
       const values = getNodeValue(node);
-      const duplicates = Array.isArray(values) && values.some((v, i) => values.some((other, j) => j > i && equals(v, other)));
+      // Compare with earlier items only: NaN never equals itself, so a findIndex lookup would flag it as its own duplicate.
+      const duplicates =
+        Array.isArray(values) && values.some((value, index) => values.slice(0, index).some((other) => equals(value, other)));
       if (duplicates) {
         validationResult.problems.push({
           location: { offset: node.offset, length: node.length },
@@ -1166,7 +1173,7 @@ export abstract class BaseValidator {
       const key = propertyNode.keyNode.value;
 
       // YAML merge key "<<"
-      if (key === '<<' && propertyNode.valueNode) {
+      if (key === '<<' && propertyNode.valueNode && options.mergeKeys !== false) {
         switch (propertyNode.valueNode.type) {
           case 'object':
             unprocessedNodes.push(...(propertyNode.valueNode as ObjectASTNode).properties);
