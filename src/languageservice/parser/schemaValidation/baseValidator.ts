@@ -1196,17 +1196,7 @@ export abstract class BaseValidator {
     };
 
     this.applyRequired(node, schema, originalSchema, validationResult, options, seenKeys);
-    this.applyProperties(
-      node,
-      schema,
-      originalSchema,
-      validationResult,
-      matchingSchemas,
-      options,
-      seenKeys,
-      unprocessedProperties,
-      propertyProcessed
-    );
+    this.applyProperties(node, schema, originalSchema, validationResult, matchingSchemas, options, seenKeys, propertyProcessed);
     this.applyPatternProperties(
       node,
       schema,
@@ -1215,7 +1205,6 @@ export abstract class BaseValidator {
       matchingSchemas,
       options,
       seenKeys,
-      unprocessedProperties,
       propertyProcessed
     );
     this.applyAdditionalProperties(
@@ -1269,7 +1258,6 @@ export abstract class BaseValidator {
     matchingSchemas: ISchemaCollector,
     options: Options,
     seenKeys: Record<string, ASTNode>,
-    _unprocessedProperties: string[],
     propertyProcessed: (prop: string) => void
   ): void {
     const { isKubernetes } = options;
@@ -1319,7 +1307,6 @@ export abstract class BaseValidator {
     matchingSchemas: ISchemaCollector,
     options: Options,
     seenKeys: Record<string, ASTNode>,
-    _unprocessedProperties: string[],
     propertyProcessed: (prop: string) => void
   ): void {
     const { isKubernetes } = options;
