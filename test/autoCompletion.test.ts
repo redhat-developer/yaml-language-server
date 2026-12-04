@@ -3201,6 +3201,59 @@ describe('Auto Completion Tests', () => {
         expect(result.items.map((i) => i.label)).to.have.members(['fruit', 'vegetable']);
       });
     });
+    describe('Custom tags completion', () => {
+      const customTagLabels = (result: CompletionList): string[] =>
+        result.items.map((i) => i.label).filter((label) => label === '!Ref' || label === '!Sub');
+
+      beforeEach(() => {
+        languageService.configure(new ServiceSetup().withCompletion().withCustomTags(['!Ref', '!Sub sequence']).languageSettings);
+      });
+
+      it('Should offer custom tags when the word is empty', async () => {
+        const content = 'key: ';
+        const result = await parseSetup(content, content.length);
+        expect(customTagLabels(result)).to.have.members(['!Ref', '!Sub']);
+      });
+
+      it('Should offer custom tags when the word starts with !', async () => {
+        const content = 'key: !R';
+        const result = await parseSetup(content, content.length);
+        expect(customTagLabels(result)).to.have.members(['!Ref', '!Sub']);
+      });
+
+      it('Should offer custom tags in a flow sequence', async () => {
+        const content = 'key: [!R';
+        const result = await parseSetup(content, content.length);
+        expect(customTagLabels(result)).to.have.members(['!Ref', '!Sub']);
+      });
+
+      it('Should offer custom tags in a block sequence', async () => {
+        const content = 'key:\n  - !R';
+        const result = await parseSetup(content, content.length);
+        expect(customTagLabels(result)).to.have.members(['!Ref', '!Sub']);
+      });
+
+      it('Should not offer custom tags when typing a plain word after a tag', async () => {
+        const content = 'key: !Ref MyBu';
+        const result = await parseSetup(content, content.length);
+        expect(customTagLabels(result)).to.be.empty;
+        expect(result.items).to.be.empty;
+      });
+
+      it('Should not offer custom tags when typing a plain word', async () => {
+        const content = 'key: abc';
+        const result = await parseSetup(content, content.length);
+        expect(customTagLabels(result)).to.be.empty;
+        expect(result.items).to.be.empty;
+      });
+
+      it('Should not offer custom tags inside a comment', async () => {
+        const content = '# !R';
+        const result = await parseSetup(content, content.length);
+        expect(customTagLabels(result)).to.be.empty;
+        expect(result.items).to.be.empty;
+      });
+    });
     it('Should function when settings are undefined', async () => {
       languageService.configure({ completion: true });
       const content = '';
