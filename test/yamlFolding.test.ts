@@ -6,7 +6,7 @@
 import { describe, it } from 'node:test';
 
 import { expect } from 'chai';
-import { FoldingRange } from 'vscode-languageserver-types';
+import { FoldingRange, FoldingRangeKind } from 'vscode-languageserver-types';
 import { getFoldingRanges } from '../src/languageservice/services/yamlFolding.js';
 import type { FoldingRangesContext } from '../src/languageservice/yamlTypes.js';
 import { setupTextDocument, TEST_URI } from './utils/testHelper.js';
@@ -65,6 +65,61 @@ describe('YAML Folding', () => {
     const ranges = getFoldingRanges(doc, context);
     expect(ranges.length).to.equal(1);
     expect(ranges[0]).to.be.eql(FoldingRange.create(3, 4, 0, 11));
+  });
+
+  it('folds nested regions and keeps structural folds that fit inside them', () => {
+    const yaml = [
+      '\uFEFF#region Anchors',
+      'first: &first red',
+      'group:',
+      '  # region Inner',
+      '  second: &second blue',
+      '  # endregion',
+      'items:',
+      '  - item',
+      '#endregion',
+    ].join('\r\n');
+
+    expect(getFoldingRanges(setupTextDocument(yaml), context)).to.deep.equal([
+      FoldingRange.create(0, 8, undefined, undefined, FoldingRangeKind.Region),
+      FoldingRange.create(3, 5, undefined, undefined, FoldingRangeKind.Region),
+      FoldingRange.create(6, 7, 0, 8),
+    ]);
+  });
+
+  it('keeps an explicit region that ends inside a structural fold', () => {
+    const yaml = '#region First item\nitems:\n  - first\n  #endregion\n  - second';
+
+    expect(getFoldingRanges(setupTextDocument(yaml), context)).to.deep.equal([
+      FoldingRange.create(0, 3, undefined, undefined, FoldingRangeKind.Region),
+    ]);
+  });
+
+  it('ignores inline, unmatched, and string-embedded region markers', () => {
+    const yaml = [
+      '#endregion',
+      'literal: |',
+      '  #region string content',
+      '  #endregion',
+      'quoted: "text',
+      '  #region more text',
+      '  #endregion"',
+      'name: value #region inline',
+      '#endregion',
+      '#regional',
+      '#endregion',
+      '#region unmatched',
+    ].join('\n');
+
+    const ranges = getFoldingRanges(setupTextDocument(yaml), context);
+    expect(ranges.filter(({ kind }) => kind === FoldingRangeKind.Region)).to.be.empty;
+  });
+
+  it('prioritizes explicit regions within the folding range limit', () => {
+    const yaml = '#region Items\nitems:\n  - one\n#endregion';
+    expect(getFoldingRanges(setupTextDocument(yaml), { rangeLimit: 1 })).to.deep.equal([
+      FoldingRange.create(0, 3, undefined, undefined, FoldingRangeKind.Region),
+    ]);
   });
 
   it('should provide folding ranges for multiline string', () => {
