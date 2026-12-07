@@ -688,6 +688,330 @@ describe('YAML Schema Service', () => {
       expect(requestedSecondaryUrisAfterChange).to.have.length(2);
     });
 
+    it('should not resolve a remote $ref to the same-named local schema file when the local schema has no $id', async () => {
+      const localUri = 'file:///workspace/values.schema.json';
+      const remoteUri =
+        'https://raw.githubusercontent.com/controlplaneio-fluxcd/charts/refs/tags/v0.17.4/charts/flux-operator/values.schema.json';
+      const content = `# yaml-language-server: $schema=${localUri}\nfluxOperator:\n  logLevel: debug`;
+      const yamlDock = parse(content);
+
+      const localSchema = {
+        $schema: 'https://json-schema.org/draft-07/schema#',
+        type: 'object',
+        properties: {
+          fluxOperator: { $ref: remoteUri },
+        },
+      };
+      const remoteSchema = {
+        $schema: 'https://json-schema.org/draft/2019-09/schema',
+        type: 'object',
+        properties: {
+          logLevel: { type: 'string', enum: ['debug', 'info', 'error'] },
+        },
+      };
+
+      requestServiceMock = mock.fn((uri: string) => {
+        if (uri === localUri) {
+          return Promise.resolve(JSON.stringify(localSchema));
+        }
+        if (uri === remoteUri) {
+          return Promise.resolve(JSON.stringify(remoteSchema));
+        }
+        return Promise.reject<string>(`Resource ${uri} not found.`);
+      });
+
+      const service = new SchemaService.YAMLSchemaService(requestServiceMock, workspaceContext);
+      const resolved = await service.getSchemaForResource('file:///workspace/values.yaml', yamlDock.documents[0]);
+
+      const requestedUris = requestServiceMock.mock.calls.map((call) => call.arguments[0]);
+      expect(requestedUris).to.eql([localUri, remoteUri]);
+      expect(resolved.errors).to.eql([]);
+      expect(resolved.schema.properties.fluxOperator).to.deep.include({
+        type: 'object',
+        url: remoteUri,
+      });
+      expect((resolved.schema.properties.fluxOperator as JSONSchema).properties).to.have.property('logLevel');
+    });
+
+    it('should not resolve a remote $ref to an unrelated local sibling file when the local schema has no $id', async () => {
+      const editorUri = 'file:///workspace/values.editor.schema.json';
+      const localValuesUri = 'file:///workspace/values.schema.json';
+      const remoteUri =
+        'https://raw.githubusercontent.com/controlplaneio-fluxcd/charts/refs/tags/v0.17.4/charts/flux-operator/values.schema.json';
+      const content = `# yaml-language-server: $schema=${editorUri}\nfluxOperator:\n  logLevel: debug`;
+      const yamlDock = parse(content);
+
+      const editorSchema = {
+        $schema: 'https://json-schema.org/draft-07/schema#',
+        type: 'object',
+        properties: {
+          fluxOperator: { $ref: remoteUri },
+        },
+      };
+      const unrelatedLocalSchema = {
+        type: 'object',
+        properties: {
+          name: { type: 'integer' },
+        },
+      };
+      const remoteSchema = {
+        type: 'object',
+        properties: {
+          logLevel: { type: 'string', enum: ['debug', 'info', 'error'] },
+        },
+      };
+
+      requestServiceMock = mock.fn((uri: string) => {
+        if (uri === editorUri) {
+          return Promise.resolve(JSON.stringify(editorSchema));
+        }
+        if (uri === localValuesUri) {
+          return Promise.resolve(JSON.stringify(unrelatedLocalSchema));
+        }
+        if (uri === remoteUri) {
+          return Promise.resolve(JSON.stringify(remoteSchema));
+        }
+        return Promise.reject<string>(`Resource ${uri} not found.`);
+      });
+
+      const service = new SchemaService.YAMLSchemaService(requestServiceMock, workspaceContext);
+      const resolved = await service.getSchemaForResource('file:///workspace/values.yaml', yamlDock.documents[0]);
+
+      const requestedUris = requestServiceMock.mock.calls.map((call) => call.arguments[0]);
+      expect(requestedUris).to.eql([editorUri, remoteUri]);
+      expect(requestedUris).to.not.include(localValuesUri);
+      expect(resolved.errors).to.eql([]);
+      expect((resolved.schema.properties.fluxOperator as JSONSchema).properties).to.have.property('logLevel');
+      expect((resolved.schema.properties.fluxOperator as JSONSchema).properties).to.not.have.property('name');
+    });
+
+    it('should not resolve a remote $ref to a local sibling when the parent $id has a different origin or directory', async () => {
+      const editorUri = 'file:///workspace/values.editor.schema.json';
+      const localValuesUri = 'file:///workspace/values.schema.json';
+      const remoteOtherOrigin = 'https://other.example.com/charts/values.schema.json';
+      const remoteOtherDir = 'https://example.com/v2/values.schema.json';
+      const content = `# yaml-language-server: $schema=${editorUri}\nfirst:\n  fromOrigin: ok\nsecond:\n  fromDir: ok`;
+      const yamlDock = parse(content);
+
+      const editorSchema = {
+        $id: 'https://example.com/v1/values.editor.schema.json',
+        type: 'object',
+        properties: {
+          first: { $ref: remoteOtherOrigin },
+          second: { $ref: remoteOtherDir },
+        },
+      };
+      const unrelatedLocalSchema = {
+        type: 'object',
+        properties: {
+          wrong: { type: 'integer' },
+        },
+      };
+      const otherOriginSchema = {
+        type: 'object',
+        properties: {
+          fromOrigin: { type: 'string' },
+        },
+      };
+      const otherDirSchema = {
+        type: 'object',
+        properties: {
+          fromDir: { type: 'string' },
+        },
+      };
+
+      requestServiceMock = mock.fn((uri: string) => {
+        if (uri === editorUri) {
+          return Promise.resolve(JSON.stringify(editorSchema));
+        }
+        if (uri === localValuesUri) {
+          return Promise.resolve(JSON.stringify(unrelatedLocalSchema));
+        }
+        if (uri === remoteOtherOrigin) {
+          return Promise.resolve(JSON.stringify(otherOriginSchema));
+        }
+        if (uri === remoteOtherDir) {
+          return Promise.resolve(JSON.stringify(otherDirSchema));
+        }
+        return Promise.reject<string>(`Resource ${uri} not found.`);
+      });
+
+      const service = new SchemaService.YAMLSchemaService(requestServiceMock, workspaceContext);
+      const resolved = await service.getSchemaForResource('file:///workspace/values.yaml', yamlDock.documents[0]);
+
+      const requestedUris = requestServiceMock.mock.calls.map((call) => call.arguments[0]);
+      expect(requestedUris).to.include(remoteOtherOrigin);
+      expect(requestedUris).to.include(remoteOtherDir);
+      expect(requestedUris).to.not.include(localValuesUri);
+      expect((resolved.schema.properties.first as JSONSchema).properties).to.have.property('fromOrigin');
+      expect((resolved.schema.properties.second as JSONSchema).properties).to.have.property('fromDir');
+    });
+
+    it('should prefer a local sibling for an explicit remote $ref when the parent $id shares the same remote directory', async () => {
+      const editorUri = 'file:///workspace/values.editor.schema.json';
+      const localValuesUri = 'file:///workspace/values.schema.json';
+      const remoteUri =
+        'https://raw.githubusercontent.com/controlplaneio-fluxcd/charts/refs/tags/v0.17.4/charts/flux-operator/values.schema.json';
+      const content = `# yaml-language-server: $schema=${editorUri}\nfluxOperator:\n  localProp: 1`;
+      const yamlDock = parse(content);
+
+      const editorSchema = {
+        $id: 'https://raw.githubusercontent.com/controlplaneio-fluxcd/charts/refs/tags/v0.17.4/charts/flux-operator/values.editor.schema.json',
+        type: 'object',
+        properties: {
+          fluxOperator: { $ref: remoteUri },
+        },
+      };
+      const localCopySchema = {
+        type: 'object',
+        properties: {
+          localProp: { type: 'integer' },
+        },
+      };
+
+      requestServiceMock = mock.fn((uri: string) => {
+        if (uri === editorUri) {
+          return Promise.resolve(JSON.stringify(editorSchema));
+        }
+        if (uri === localValuesUri) {
+          return Promise.resolve(JSON.stringify(localCopySchema));
+        }
+        return Promise.reject<string>(`Resource ${uri} not found.`);
+      });
+
+      const service = new SchemaService.YAMLSchemaService(requestServiceMock, workspaceContext);
+      const resolved = await service.getSchemaForResource('file:///workspace/values.yaml', yamlDock.documents[0]);
+
+      const requestedUris = requestServiceMock.mock.calls.map((call) => call.arguments[0]);
+      expect(requestedUris).to.eql([editorUri, localValuesUri]);
+      expect(requestedUris).to.not.include(remoteUri);
+      expect((resolved.schema.properties.fluxOperator as JSONSchema).properties).to.have.property('localProp');
+    });
+
+    it('should prefer a local sibling when the parent remote $id ends with a trailing slash', async () => {
+      const primaryUri = 'file:///schemas/primary.json';
+      const secondaryUri = 'file:///schemas/secondary.json';
+      const content = `# yaml-language-server: $schema=${primaryUri}\nmode: dev`;
+      const yamlDock = parse(content);
+
+      const primarySchema = {
+        $id: 'https://example.com/schemas/',
+        type: 'object',
+        properties: {
+          mode: { $ref: 'secondary.json' },
+        },
+      };
+      const secondarySchema = {
+        type: 'string',
+        enum: ['dev', 'prod'],
+      };
+
+      requestServiceMock = mock.fn((uri: string) => {
+        if (uri === primaryUri) {
+          return Promise.resolve(JSON.stringify(primarySchema));
+        }
+        if (uri === secondaryUri) {
+          return Promise.resolve(JSON.stringify(secondarySchema));
+        }
+        return Promise.reject<string>(`Resource ${uri} not found.`);
+      });
+
+      const service = new SchemaService.YAMLSchemaService(requestServiceMock, workspaceContext);
+      const resolved = await service.getSchemaForResource('file:///schemas/test.yaml', yamlDock.documents[0]);
+
+      const requestedUris = requestServiceMock.mock.calls.map((call) => call.arguments[0]);
+      expect(requestedUris).to.eql([primaryUri, secondaryUri]);
+      expect(requestedUris).to.not.include('https://example.com/schemas/secondary.json');
+      expect((resolved.schema.properties.mode as JSONSchema).enum).to.eql(['dev', 'prod']);
+    });
+
+    it('should fall back to the remote $ref when the parent $id matches the directory but no local sibling exists', async () => {
+      const editorUri = 'file:///workspace/values.editor.schema.json';
+      const localValuesUri = 'file:///workspace/values.schema.json';
+      const remoteUri =
+        'https://raw.githubusercontent.com/controlplaneio-fluxcd/charts/refs/tags/v0.17.4/charts/flux-operator/values.schema.json';
+      const content = `# yaml-language-server: $schema=${editorUri}\nfluxOperator:\n  logLevel: info`;
+      const yamlDock = parse(content);
+
+      const editorSchema = {
+        $id: 'https://raw.githubusercontent.com/controlplaneio-fluxcd/charts/refs/tags/v0.17.4/charts/flux-operator/values.editor.schema.json',
+        type: 'object',
+        properties: {
+          fluxOperator: { $ref: remoteUri },
+        },
+      };
+      const remoteSchema = {
+        type: 'object',
+        properties: {
+          logLevel: { type: 'string', enum: ['debug', 'info', 'error'] },
+        },
+      };
+
+      requestServiceMock = mock.fn((uri: string) => {
+        if (uri === editorUri) {
+          return Promise.resolve(JSON.stringify(editorSchema));
+        }
+        if (uri === remoteUri) {
+          return Promise.resolve(JSON.stringify(remoteSchema));
+        }
+        return Promise.reject<string>(`Resource ${uri} not found.`);
+      });
+
+      const service = new SchemaService.YAMLSchemaService(requestServiceMock, workspaceContext);
+      const resolved = await service.getSchemaForResource('file:///workspace/values.yaml', yamlDock.documents[0]);
+
+      const requestedUris = requestServiceMock.mock.calls.map((call) => call.arguments[0]);
+      expect(requestedUris).to.eql([editorUri, localValuesUri, remoteUri]);
+      expect(resolved.errors).to.eql([]);
+      expect((resolved.schema.properties.fluxOperator as JSONSchema).properties).to.have.property('logLevel');
+    });
+
+    it('should not map a trailing-slash remote $ref or mismatched-scheme remote $ref to a local sibling', async () => {
+      const primaryUri = 'file:///workspace/primary.json';
+      const dirCollisionUri = 'file:///workspace/schemas';
+      const localSecondaryUri = 'file:///workspace/secondary.json';
+      const dirRemoteUri = 'https://example.com/schemas/';
+      const httpRemoteUri = 'http://example.com/schemas/secondary.json';
+      const content = `# yaml-language-server: $schema=${primaryUri}\nfromDir:\n  dirProp: ok\nfromHttp:\n  httpProp: ok`;
+      const yamlDock = parse(content);
+
+      const primarySchema = {
+        $id: 'https://example.com/schemas/primary.json',
+        type: 'object',
+        properties: {
+          fromDir: { $ref: dirRemoteUri },
+          fromHttp: { $ref: httpRemoteUri },
+        },
+      };
+
+      requestServiceMock = mock.fn((uri: string) => {
+        if (uri === primaryUri) {
+          return Promise.resolve(JSON.stringify(primarySchema));
+        }
+        if (uri === dirCollisionUri || uri === localSecondaryUri) {
+          return Promise.resolve(JSON.stringify({ type: 'object', properties: { wrong: { type: 'integer' } } }));
+        }
+        if (uri === dirRemoteUri) {
+          return Promise.resolve(JSON.stringify({ type: 'object', properties: { dirProp: { type: 'string' } } }));
+        }
+        if (uri === httpRemoteUri) {
+          return Promise.resolve(JSON.stringify({ type: 'object', properties: { httpProp: { type: 'string' } } }));
+        }
+        return Promise.reject<string>(`Resource ${uri} not found.`);
+      });
+
+      const service = new SchemaService.YAMLSchemaService(requestServiceMock, workspaceContext);
+      const resolved = await service.getSchemaForResource('file:///workspace/test.yaml', yamlDock.documents[0]);
+
+      const requestedUris = requestServiceMock.mock.calls.map((call) => call.arguments[0]);
+      expect(requestedUris).to.include(dirRemoteUri);
+      expect(requestedUris).to.include(httpRemoteUri);
+      expect(requestedUris).to.not.include(dirCollisionUri);
+      expect(requestedUris).to.not.include(localSecondaryUri);
+      expect((resolved.schema.properties.fromDir as JSONSchema).properties).to.have.property('dirProp');
+      expect((resolved.schema.properties.fromHttp as JSONSchema).properties).to.have.property('httpProp');
+    });
+
     it('should not probe local sibling paths when schema is loaded from https://', async () => {
       const content = `# yaml-language-server: $schema=https://example.com/schemas/openapi-extensions.json\nopenapi: '3.1.0'\ninfo:\n  title: Test\n  version: '1.0'`;
       const yamlDock = parse(content);

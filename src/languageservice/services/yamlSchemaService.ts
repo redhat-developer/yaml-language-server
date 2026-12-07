@@ -981,24 +981,55 @@ export class YAMLSchemaService implements IJSONSchemaService {
       }
     };
 
+    const _isHttpUri = (uri: string): boolean => /^https?:\/\//i.test(uri);
+
+    const _getRemoteParentBaseUri = (parentSchemaURL: string): string | undefined => {
+      if (_isHttpUri(parentSchemaURL)) {
+        return parentSchemaURL;
+      }
+      const parentResource = resourceIndexByUri.get(parentSchemaURL)?.root;
+      const parentResourceId = parentResource?.$id || parentResource?.id;
+      if (!parentResourceId) return undefined;
+      const resolvedParentId = _resolveAgainstBase(parentSchemaURL, parentResourceId);
+      return _isHttpUri(resolvedParentId) ? resolvedParentId : undefined;
+    };
+
+    const _getRemoteDirectory = (pathname: string): string => {
+      const normalized = path.posix.normalize(pathname || PATH_SEP);
+      if (normalized.endsWith(PATH_SEP)) {
+        return normalized.length > 1 ? normalized.slice(0, -1) : PATH_SEP;
+      }
+      return path.posix.dirname(normalized);
+    };
+
     const _resolveRefUri = (parentSchemaURL: string, refUri: string): string => {
       const resolvedAgainstParent = _resolveAgainstBase(parentSchemaURL, refUri);
       if (!refUri.startsWith(PATH_SEP)) return resolvedAgainstParent;
-      const parentResource = resourceIndexByUri.get(parentSchemaURL)?.root;
-      const parentResourceId = parentResource?.$id || parentResource?.id;
-      if (!parentResourceId) return resolvedAgainstParent;
-      const resolvedParentId = _resolveAgainstBase(parentSchemaURL, parentResourceId);
-      if (!resolvedParentId.startsWith('http://') && !resolvedParentId.startsWith('https://')) return resolvedAgainstParent;
+      const resolvedParentId = _getRemoteParentBaseUri(parentSchemaURL);
+      if (!resolvedParentId) return resolvedAgainstParent;
 
       return _resolveAgainstBase(resolvedParentId, refUri);
     };
 
-    const _resolveLocalSiblingFromRemoteUri = (parentSchemaURL: string, resolvedRefUri: string): string | undefined => {
+    const _resolveLocalSiblingFromRemoteUri = (
+      parentSchemaSourceUri: string,
+      parentSchemaURL: string,
+      resolvedRefUri: string
+    ): string | undefined => {
       try {
-        const parentUri = URI.parse(parentSchemaURL);
+        const parentUri = URI.parse(parentSchemaSourceUri);
         const targetUri = URI.parse(resolvedRefUri);
         if (parentUri.scheme !== 'file') return undefined;
-        if (targetUri.scheme !== 'http' && targetUri.scheme !== 'https') return undefined;
+        if (!_isHttpUri(resolvedRefUri)) return undefined;
+
+        const remoteParentBaseUri = _getRemoteParentBaseUri(parentSchemaURL);
+        if (!remoteParentBaseUri) return undefined;
+
+        const remoteParentUrl = new URL(remoteParentBaseUri);
+        const targetUrl = new URL(resolvedRefUri);
+        if (remoteParentUrl.origin !== targetUrl.origin) return undefined;
+        if (targetUrl.pathname.endsWith(PATH_SEP)) return undefined;
+        if (_getRemoteDirectory(remoteParentUrl.pathname) !== _getRemoteDirectory(targetUrl.pathname)) return undefined;
 
         const localFileName = path.posix.basename(targetUri.path);
         if (!localFileName) return undefined;
@@ -1103,7 +1134,9 @@ export class YAMLSchemaService implements IJSONSchemaService {
 
       const resolvedUri = _resolveRefUri(parentSchemaURL, uri);
       const embeddedTarget = resourceIndexByUri.get(resolvedUri)?.root;
-      const localSiblingUri = embeddedTarget ? undefined : _resolveLocalSiblingFromRemoteUri(parentSchemaSourceUri, resolvedUri);
+      const localSiblingUri = embeddedTarget
+        ? undefined
+        : _resolveLocalSiblingFromRemoteUri(parentSchemaSourceUri, parentSchemaURL, resolvedUri);
       const targetUris = localSiblingUri && localSiblingUri !== resolvedUri ? [localSiblingUri, resolvedUri] : [resolvedUri];
       return _resolveByUri(targetUris);
     };
