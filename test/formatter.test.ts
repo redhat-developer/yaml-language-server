@@ -397,6 +397,38 @@ c: 'plain'
         );
       });
 
+      it('keeps line wrapping when changing the quote style of long strings', async () => {
+        const content = String.raw`single: 'don''t wrap this sentence it''s far too long for the width'
+double: "say \"hi\" to everyone in this sentence that is far too long"
+`;
+        const options = { tabSize: 2, proseWrap: 'always', printWidth: 30 };
+
+        assert.equal(
+          (await parseSetup(content, { ...options, quoteStyle: 'single' }))[0]?.newText,
+          String.raw`single:
+  'don''t wrap this sentence
+  it''s far too long for the
+  width'
+double:
+  'say "hi" to everyone in
+  this sentence that is far
+  too long'
+`
+        );
+        assert.equal(
+          (await parseSetup(content, { ...options, quoteStyle: 'double' }))[0]?.newText,
+          String.raw`single:
+  "don't wrap this sentence
+  it's far too long for the
+  width"
+double:
+  "say \"hi\" to everyone in
+  this sentence that is far
+  too long"
+`
+        );
+      });
+
       it('preserves quote styles when reflowing multiline scalars', async () => {
         const content = String.raw`root:
     single: 'it''s a long
