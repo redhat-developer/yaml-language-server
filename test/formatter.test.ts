@@ -326,6 +326,94 @@ list:
 
         assert.equal(edits[0].newText, expected);
       });
+
+      it('preserves mixed quote styles and escapes in keys and values while formatting', async () => {
+        const content = String.raw`root:
+    'single key':   "say \"hi\""
+    "double key":   'don''t'
+    shared:   !tag &item 'keep' # comment
+    alias:    *item
+    flow: [ 'one', "two",plain ]
+`;
+        const expected = String.raw`root:
+  'single key': "say \"hi\""
+  "double key": 'don''t'
+  shared: !tag &item 'keep' # comment
+  alias: *item
+  flow: ['one', "two", plain]
+`;
+
+        for (const singleQuote of [false, true]) {
+          const options = { tabSize: 2, quoteStyle: 'preserve' as const, singleQuote };
+          assert.equal((await parseSetup(content, options))[0]?.newText, expected);
+          assert.deepEqual(await parseSetup(expected, options), []);
+        }
+      });
+
+      it('forces the preferred quote style even when the string contains quotes', async () => {
+        const content = String.raw`a: "say \"hi\""
+b: 'don''t'
+c: 'C:\path "x"'
+d: "tab\t'q'"
+e: "plain"
+`;
+        const single = String.raw`a: 'say "hi"'
+b: 'don''t'
+c: 'C:\path "x"'
+d: "tab\t'q'"
+e: 'plain'
+`;
+        const double = String.raw`a: "say \"hi\""
+b: "don't"
+c: "C:\\path \"x\""
+d: "tab\t'q'"
+e: "plain"
+`;
+
+        assert.equal((await parseSetup(content, { quoteStyle: 'single', singleQuote: false }))[0]?.newText, single);
+        assert.equal((await parseSetup(content, { quoteStyle: 'double', singleQuote: true }))[0]?.newText, double);
+      });
+
+      it("uses Prettier's quote handling when quoteStyle is not set", async () => {
+        const content = String.raw`a: "say \"hi\""
+b: 'don''t'
+c: "plain"
+`;
+
+        // Prettier picks whichever quote needs fewer escapes; singleQuote only applies to the rest.
+        assert.equal(
+          (await parseSetup(content, {}))[0]?.newText,
+          String.raw`a: 'say "hi"'
+b: "don't"
+c: "plain"
+`
+        );
+        assert.equal(
+          (await parseSetup(content, { quoteStyle: null, singleQuote: true }))[0]?.newText,
+          String.raw`a: 'say "hi"'
+b: "don't"
+c: 'plain'
+`
+        );
+      });
+
+      it('preserves quote styles when reflowing multiline scalars', async () => {
+        const content = String.raw`root:
+    single: 'it''s a long
+             example'
+    double: "one\
+             two"
+`;
+        const expected = String.raw`root:
+  single: 'it''s a long example'
+  double: "one\
+    two"
+`;
+
+        const edits = await parseSetup(content, { tabSize: 2, quoteStyle: 'preserve', proseWrap: 'never' });
+        assert.equal(edits[0]?.newText, expected);
+      });
+
       it("Formatting empty doc doesn't do anything", async () => {
         const content = `
 `;
