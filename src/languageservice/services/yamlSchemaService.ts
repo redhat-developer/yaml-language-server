@@ -1021,7 +1021,7 @@ export class YAMLSchemaService implements IJSONSchemaService {
         if (!localFileName) return undefined;
 
         const hasRemoteHost = _isHttpUri(refUri) || refUri.startsWith('//');
-        if ((hasRemoteHost) && localFileName === path.posix.basename(parentUri.path)) return undefined;
+        if (hasRemoteHost && localFileName === path.posix.basename(parentUri.path)) return undefined;
 
         const localDir = path.posix.dirname(parentUri.path);
         const localPath = path.posix.join(localDir, localFileName);
