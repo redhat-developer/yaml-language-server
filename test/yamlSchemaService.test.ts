@@ -45,7 +45,7 @@ describe('YAML Schema Service', () => {
     });
 
     it('should handle inline schema http url', () => {
-      const documentContent = `# yaml-language-server: $schema=http://json-schema.org/draft-07/schema# anothermodeline=value\n`;
+      const documentContent = `# yaml-language-server: $schema=http://example.com/schema# anothermodeline=value\n`;
       const content = `${documentContent}\n---\n- `;
       const yamlDock = parse(content);
 
@@ -53,11 +53,11 @@ describe('YAML Schema Service', () => {
       service.getSchemaForResource('', yamlDock.documents[0]);
 
       assert.equal(requestServiceMock.mock.callCount(), 1);
-      assert.deepEqual(requestServiceMock.mock.calls[0].arguments.slice(0, 1), ['http://json-schema.org/draft-07/schema#']);
+      assert.deepEqual(requestServiceMock.mock.calls[0].arguments.slice(0, 1), ['http://example.com/schema#']);
     });
 
     it('should handle inline schema https url', () => {
-      const documentContent = `# yaml-language-server: $schema=https://json-schema.org/draft-07/schema# anothermodeline=value\n`;
+      const documentContent = `# yaml-language-server: $schema=https://example.com/schema# anothermodeline=value\n`;
       const content = `${documentContent}\n---\n- `;
       const yamlDock = parse(content);
 
@@ -65,11 +65,11 @@ describe('YAML Schema Service', () => {
       service.getSchemaForResource('', yamlDock.documents[0]);
 
       assert.equal(requestServiceMock.mock.callCount(), 1);
-      assert.deepEqual(requestServiceMock.mock.calls[0].arguments.slice(0, 1), ['https://json-schema.org/draft-07/schema#']);
+      assert.deepEqual(requestServiceMock.mock.calls[0].arguments.slice(0, 1), ['https://example.com/schema#']);
     });
 
     it('should handle url with fragments', async () => {
-      const content = `# yaml-language-server: $schema=https://json-schema.org/draft-07/schema#/definitions/schemaArray\nfoo: bar`;
+      const content = `# yaml-language-server: $schema=https://example.com/schema#/definitions/schemaArray\nfoo: bar`;
       const yamlDock = parse(content);
 
       requestServiceMock = mock.fn(() =>
@@ -84,14 +84,10 @@ describe('YAML Schema Service', () => {
       const schema = await service.getSchemaForResource('', yamlDock.documents[0]);
 
       assert.equal(requestServiceMock.mock.callCount(), 2);
+      assert.ok(requestServiceMock.mock.calls.some((call) => isDeepStrictEqual(call.arguments, ['https://example.com/schema'])));
       assert.ok(
         requestServiceMock.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, ['https://json-schema.org/draft-07/schema'])
-        )
-      );
-      assert.ok(
-        requestServiceMock.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, ['https://json-schema.org/draft-07/schema#/definitions/schemaArray'])
+          isDeepStrictEqual(call.arguments, ['https://example.com/schema#/definitions/schemaArray'])
         )
       );
 
@@ -99,7 +95,7 @@ describe('YAML Schema Service', () => {
     });
 
     it('should handle url with fragments when root object is schema', async () => {
-      const content = `# yaml-language-server: $schema=https://json-schema.org/draft-07/schema#/definitions/schemaArray`;
+      const content = `# yaml-language-server: $schema=https://example.com/schema#/definitions/schemaArray`;
       const yamlDock = parse(content);
 
       requestServiceMock = mock.fn(() =>
@@ -118,20 +114,40 @@ describe('YAML Schema Service', () => {
       const schema = await service.getSchemaForResource('', yamlDock.documents[0]);
 
       assert.equal(requestServiceMock.mock.callCount(), 2);
+      assert.ok(requestServiceMock.mock.calls.some((call) => isDeepStrictEqual(call.arguments, ['https://example.com/schema'])));
       assert.ok(
         requestServiceMock.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, ['https://json-schema.org/draft-07/schema'])
-        )
-      );
-      assert.ok(
-        requestServiceMock.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, ['https://json-schema.org/draft-07/schema#/definitions/schemaArray'])
+          isDeepStrictEqual(call.arguments, ['https://example.com/schema#/definitions/schemaArray'])
         )
       );
 
       expect(schema.schema.type).eqls('array');
       expect(schema.schema.required).is.undefined;
       expect(schema.schema.definitions.bar.type).eqls('string');
+    });
+
+    it('should serve the JSON Schema meta-schemas from the bundle without a request', async () => {
+      const content = `# yaml-language-server: $schema=http://json-schema.org/draft-07/schema#\nfoo: bar`;
+      const yamlDock = parse(content);
+
+      const service = new SchemaService.YAMLSchemaService(requestServiceMock);
+      const schema = await service.getSchemaForResource('', yamlDock.documents[0]);
+
+      assert.equal(requestServiceMock.mock.callCount(), 0);
+      expect(schema.errors).to.be.empty;
+      expect(schema.schema.$id).eqls('http://json-schema.org/draft-07/schema#');
+    });
+
+    it('should resolve a $ref to a 2020-12 meta-schema and its vocabularies without a request', async () => {
+      const service = new SchemaService.YAMLSchemaService(requestServiceMock);
+      service.setSchemaContributions({
+        schemas: { 'file:///schema.json': { $ref: 'https://json-schema.org/draft/2020-12/schema' } },
+        schemaAssociations: [{ pattern: ['*.yaml'], uris: ['file:///schema.json'] }],
+      });
+      const schema = await service.getSchemaForResource('file:///test.yaml', undefined);
+
+      assert.equal(requestServiceMock.mock.callCount(), 0);
+      expect(schema.errors).to.be.empty;
     });
 
     it('should handle file path with fragments', async () => {
@@ -1094,7 +1110,7 @@ describe('YAML Schema Service', () => {
     });
 
     it('should ignore modeline schema comment in the middle of file after yaml content', async () => {
-      const documentContent = `foo:\n  bar\n# yaml-language-server: $schema=https://json-schema.org/draft-07/schema#\naa:bbb\n`;
+      const documentContent = `foo:\n  bar\n# yaml-language-server: $schema=https://example.com/schema#\naa:bbb\n`;
       const content = `${documentContent}`;
       const yamlDock = parse(content);
 
@@ -1105,7 +1121,7 @@ describe('YAML Schema Service', () => {
     });
 
     it('should ignore modeline schema comment using $schema in the middle of file after yaml content', async () => {
-      const documentContent = `foo:\n  bar\n# $schema=https://json-schema.org/draft-07/schema#\naa:bbb\n`;
+      const documentContent = `foo:\n  bar\n# $schema=https://example.com/schema#\naa:bbb\n`;
       const content = `${documentContent}`;
       const yamlDock = parse(content);
 
@@ -1116,7 +1132,7 @@ describe('YAML Schema Service', () => {
     });
 
     it('should handle modeline schema comment in multiline comments at document header', async () => {
-      const documentContent = `#first comment\n# second comment\n\n# yaml-language-server: $schema=https://json-schema.org/draft-07/schema#\naa:bbb\n`;
+      const documentContent = `#first comment\n# second comment\n\n# yaml-language-server: $schema=https://example.com/schema#\naa:bbb\n`;
       const content = `${documentContent}`;
       const yamlDock = parse(content);
 
@@ -1124,11 +1140,11 @@ describe('YAML Schema Service', () => {
       await service.getSchemaForResource('', yamlDock.documents[0]);
 
       assert.equal(requestServiceMock.mock.callCount(), 1);
-      assert.deepEqual(requestServiceMock.mock.calls[0].arguments.slice(0, 1), ['https://json-schema.org/draft-07/schema#']);
+      assert.deepEqual(requestServiceMock.mock.calls[0].arguments.slice(0, 1), ['https://example.com/schema#']);
     });
 
     it('should ignore modeline schema comment in multiline comments after yaml content', async () => {
-      const documentContent = `foo:\n  bar\n#first comment\n# yaml-language-server: $schema=https://json-schema.org/draft-07/schema#\naa:bbb\n`;
+      const documentContent = `foo:\n  bar\n#first comment\n# yaml-language-server: $schema=https://example.com/schema#\naa:bbb\n`;
       const content = `${documentContent}`;
       const yamlDock = parse(content);
 
@@ -1139,14 +1155,14 @@ describe('YAML Schema Service', () => {
     });
 
     it('should handle modeline schema comment after document separator', () => {
-      const documentContent = `foo:\n  bar\n---\n# yaml-language-server: $schema=https://json-schema.org/draft-07/schema#\naa:bbb\n`;
+      const documentContent = `foo:\n  bar\n---\n# yaml-language-server: $schema=https://example.com/schema#\naa:bbb\n`;
       const yamlDock = parse(documentContent);
 
       const service = new SchemaService.YAMLSchemaService(requestServiceMock);
       service.getSchemaForResource('', yamlDock.documents[1]);
 
       assert.equal(requestServiceMock.mock.callCount(), 1);
-      assert.deepEqual(requestServiceMock.mock.calls[0].arguments.slice(0, 1), ['https://json-schema.org/draft-07/schema#']);
+      assert.deepEqual(requestServiceMock.mock.calls[0].arguments.slice(0, 1), ['https://example.com/schema#']);
     });
 
     it('should handle crd catalog for crd', async () => {

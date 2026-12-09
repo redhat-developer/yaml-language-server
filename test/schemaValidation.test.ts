@@ -2824,6 +2824,32 @@ option: local
     });
   });
 
+  describe('uniqueItems', () => {
+    const uniqueItemsSchema: JSONSchema = {
+      type: 'object',
+      properties: { a: { type: 'array', uniqueItems: true } },
+    };
+
+    it('reports objects with the same properties in a different order as duplicates', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, uniqueItemsSchema);
+      const result = await parseSetup('a: [{x: 1, y: 2}, {y: 2, x: 1}]');
+      expect(result).to.have.length(1);
+      expect(result[0].message).to.equal('Array has duplicate items.');
+    });
+
+    it('accepts items that differ only in type', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, uniqueItemsSchema);
+      const result = await parseSetup('a: [1, "1"]');
+      expect(result).to.be.empty;
+    });
+
+    it('does not report a single NaN item as a duplicate of itself', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, uniqueItemsSchema);
+      const result = await parseSetup('a: [.nan]');
+      expect(result).to.be.empty;
+    });
+  });
+
   describe('Schema meta-validation', () => {
     it('should handle not valid schema object', async () => {
       const schema = 'Foo';
@@ -2839,6 +2865,50 @@ option: local
     });
 
     const content = '6';
+
+    for (const draft of ['draft-04', 'draft-07']) {
+      it(`${draft}: rejects enum entries with identical object values`, async () => {
+        schemaProvider.addSchema(SCHEMA_ID, {
+          $schema: `http://json-schema.org/${draft}/schema#`,
+          enum: [
+            { name: 'x', enabled: true },
+            { enabled: true, name: 'x' },
+          ],
+        });
+        const result = await parseSetup(content);
+        expect(result).to.have.length(1);
+        expect(result[0].message).to.include('/enum : Array has duplicate items.');
+      });
+    }
+
+    it('treats a "<<" property name as a plain property, not a YAML merge key', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, {
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        properties: { '<<': { type: 'string' } },
+      });
+      const result = await parseSetup(content);
+      expect(result).to.be.empty;
+    });
+
+    it('does not assert format keywords from the meta-schema', async () => {
+      // "" is a valid uri-reference, but the format check would reject it.
+      schemaProvider.addSchema(SCHEMA_ID, {
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        $id: '',
+      });
+      const result = await parseSetup(content);
+      expect(result).to.be.empty;
+    });
+
+    it('2020-12: reports an error repeated by each vocabulary only once', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, {
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        items: [{}],
+      } as unknown as JSONSchema);
+      const result = await parseSetup(content);
+      expect(result).to.have.length(1);
+      expect((result[0].message as string).split('/items : ')).to.have.length(2);
+    });
 
     it('draft-04: exclusiveMinimum must be boolean', async () => {
       const schema = {
