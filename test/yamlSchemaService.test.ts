@@ -749,6 +749,76 @@ describe('YAML Schema Service', () => {
       expect((resolved.schema.properties.fluxOperator as JSONSchema).properties).to.have.property('logLevel');
     });
 
+    it('should not resolve a remote $ref back to the referring file when its $id shares the remote directory', async () => {
+      const localUri = 'file:///workspace/values.schema.json';
+      const remoteUri = 'https://example.com/schemas/values.schema.json';
+      const yamlDock = parse(`model: debug`);
+      const schemas = new Map<string, JSONSchema>([
+        [
+          localUri,
+          {
+            $id: 'https://example.com/schemas/values.editor.schema.json',
+            properties: { model: { $ref: remoteUri } },
+          },
+        ],
+        [remoteUri, { type: 'string', enum: ['debug', 'info'] }],
+      ]);
+
+      requestServiceMock = mock.fn(async (uri: string) => JSON.stringify(schemas.get(uri)));
+      const service = new SchemaService.YAMLSchemaService(requestServiceMock, workspaceContext);
+      service.registerExternalSchema(localUri, ['values.yaml']);
+      const resolved = await service.getSchemaForResource('file:///workspace/values.yaml', yamlDock.documents[0]);
+
+      expect(requestServiceMock.mock.calls.map((call) => call.arguments[0])).to.eql([localUri, remoteUri]);
+      expect(resolved.errors).to.eql([]);
+      expect(resolved.schema.properties.model).to.include({ type: 'string', url: remoteUri });
+    });
+
+    it('should keep a relative $dynamicRef to the referring file local', async () => {
+      const localUri = 'file:///workspace/values.schema.json';
+      const localSchema: JSONSchema = {
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        $id: 'https://example.com/schemas/values.editor.schema.json',
+        properties: { mode: { $dynamicRef: './values.schema.json#/$defs/Mode' } },
+        $defs: { Mode: { type: 'integer' } },
+      };
+      requestServiceMock = mock.fn(async (uri: string) => (uri === localUri ? JSON.stringify(localSchema) : ''));
+      const service = new SchemaService.YAMLSchemaService(requestServiceMock, workspaceContext);
+      service.registerExternalSchema(localUri, ['values.yaml']);
+      const resolved = await service.getSchemaForResource('file:///workspace/values.yaml', parse('mode: debug').documents[0]);
+
+      expect(requestServiceMock.mock.calls.map((call) => call.arguments[0])).to.eql([localUri]);
+      expect(resolved.errors).to.eql([]);
+      expect(resolved.schema.properties.mode).to.include({ type: 'integer' });
+    });
+
+    it('should preserve repeated slashes when comparing the remote $id and $ref directories', async () => {
+      const localUri = 'file:///workspace/values.editor.schema.json';
+      const localSiblingUri = 'file:///workspace/values.schema.json';
+      const remoteUri = 'https://example.com/schemas/values.schema.json';
+      const yamlDock = parse(`mode: debug`);
+      const schemas = new Map<string, JSONSchema>([
+        [
+          localUri,
+          {
+            $id: 'https://example.com/schemas//values.editor.schema.json',
+            properties: { mode: { $ref: remoteUri } },
+          },
+        ],
+        [localSiblingUri, { type: 'integer' }],
+        [remoteUri, { type: 'string', enum: ['debug', 'info'] }],
+      ]);
+
+      requestServiceMock = mock.fn(async (uri: string) => JSON.stringify(schemas.get(uri)));
+      const service = new SchemaService.YAMLSchemaService(requestServiceMock, workspaceContext);
+      service.registerExternalSchema(localUri, ['values.yaml']);
+      const resolved = await service.getSchemaForResource('file:///workspace/values.yaml', yamlDock.documents[0]);
+
+      expect(requestServiceMock.mock.calls.map((call) => call.arguments[0])).to.eql([localUri, remoteUri]);
+      expect(resolved.errors).to.eql([]);
+      expect(resolved.schema.properties.mode).to.include({ type: 'string', url: remoteUri });
+    });
+
     it('should not resolve a remote $ref to an unrelated local sibling file when the local schema has no $id', async () => {
       const editorUri = 'file:///workspace/values.editor.schema.json';
       const localValuesUri = 'file:///workspace/values.schema.json';
