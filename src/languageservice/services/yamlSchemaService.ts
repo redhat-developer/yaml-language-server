@@ -1129,7 +1129,7 @@ export class YAMLSchemaService implements IJSONSchemaService {
       const localSiblingUri =
         embeddedTarget || bundledMetaSchemas.has(normalizeSchemaDraftUri(resolvedUri))
           ? undefined
-          : _resolveLocalSiblingFromRemoteUri(parentSchemaSourceUri, resolvedUri);
+          : _resolveLocalSiblingFromRemoteUri(parentSchemaSourceUri, parentSchemaURL, resolvedUri);
       const targetUris = localSiblingUri && localSiblingUri !== resolvedUri ? [localSiblingUri, resolvedUri] : [resolvedUri];
       return _resolveByUri(targetUris);
     };
