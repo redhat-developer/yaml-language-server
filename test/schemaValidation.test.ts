@@ -3163,4 +3163,41 @@ option: local
     expect(result).to.have.length(1);
     expect(result[0].message).to.include('Value is not accepted. Valid values');
   });
+
+  it('resolves explicit remote $ref instead of same-named local sibling when local schema has no matching $id', async () => {
+    const editorUri = 'file:///workspace/values.editor.schema.json';
+    const localValuesUri = 'file:///workspace/values.schema.json';
+    const remoteUri = 'https://example.com/charts/flux-operator/values.schema.json';
+
+    const editorSchema: JSONSchema = {
+      $schema: 'https://json-schema.org/draft-07/schema#',
+      type: 'object',
+      properties: {
+        fluxOperator: { $ref: remoteUri },
+      },
+    };
+    const localValuesSchema: JSONSchema = {
+      type: 'object',
+      properties: {
+        name: { type: 'integer' },
+      },
+      additionalProperties: false,
+    };
+    const remoteSchema: JSONSchema = {
+      type: 'object',
+      properties: {
+        logLevel: { type: 'string', enum: ['debug', 'info', 'error'] },
+      },
+      additionalProperties: false,
+    };
+
+    schemaProvider.addSchemaWithUri(SCHEMA_ID, editorUri, editorSchema);
+    schemaProvider.addSchemaWithUri(SCHEMA_ID, localValuesUri, localValuesSchema);
+    schemaProvider.addSchemaWithUri(SCHEMA_ID, remoteUri, remoteSchema);
+
+    const content = `# yaml-language-server: $schema=${editorUri}\nfluxOperator:\n  logLevel: verbose`;
+    const result = await parseSetup(content);
+    expect(result).to.have.length(1);
+    expect(result[0].message).to.include('Value is not accepted. Valid values');
+  });
 });
