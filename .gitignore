@@ -7,3 +7,4 @@ yarn-error.log
 coverage
 eslint-result.sarif
 yarn.lock
+test/JSON-Schema-Test-Suite/
