@@ -55,6 +55,9 @@ export class YAMLServerInit {
   // public for test setup
   async connectionInitialized(params: InitializeParams): Promise<InitializeResult> {
     this.yamlSettings.capabilities = params.capabilities;
+    if (params.initializationOptions?.schemaContentRequest === true) {
+      this.yamlSettings.useVSCodeContentRequest = true;
+    }
     this.languageService = getCustomLanguageService({
       schemaRequestService: this.schemaRequestService,
       workspaceContext: this.workspaceContext,
