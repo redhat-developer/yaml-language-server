@@ -67,6 +67,7 @@
     "prettier-fix": "npm run prettier --write .",
     "build": "npm run clean && npm run lint && npm run compile",
     "check-dependencies": "node ./scripts/check-dependencies.js",
+    "fetch-json-schema-test-suite": "node ./scripts/fetch-json-schema-test-suite.js",
     "pull-remote": "git pull https://github.com/redhat-developer/yaml-language-server.git main"
   },
   "c8": {
