@@ -311,6 +311,24 @@ export class SchemaHandle implements ISchemaHandle {
     return this.resolvedSchema;
   }
 
+  /**
+   * Replaces the schema source. The resolved schema is dropped and rebuilt from the new source on next use.
+   * @param unresolvedSchemaContent the new schema source
+   */
+  public setSchemaContent(unresolvedSchemaContent: JSONSchema): void {
+    this.clearSchema();
+    this.unresolvedSchema = this.service.promise.resolve(new UnresolvedSchema(unresolvedSchemaContent));
+  }
+
+  /**
+   * Drops the resolved schema but keeps the source, so the next use resolves it again.
+   */
+  public clearResolvedSchema(): void {
+    this.resolvedSchema = undefined;
+    this.dependencies = {};
+    this.anchors = undefined;
+  }
+
   public clearSchema(): boolean {
     const hasChanges = !!this.unresolvedSchema;
     this.resolvedSchema = undefined;
@@ -921,7 +939,9 @@ export class YAMLSchemaService implements IJSONSchemaService {
       }
     };
 
-    let schema = raw as JSONSchema;
+    // Resolve a copy: resolving rewrites the tree in place (it inlines $refs and deletes them), and the handle keeps
+    // the source so the schema can be resolved again after modifySchemaContent edits it.
+    let schema = _cloneSchema(raw as JSONSchema, new Map()) as JSONSchema;
     const schemaBaseURL = schemaToResolve.uri ?? schemaURL;
     await _indexSchemaResources(schema, schemaBaseURL);
 
@@ -1612,7 +1632,13 @@ export class YAMLSchemaService implements IJSONSchemaService {
    */
   public async saveSchema(schemaId: string, schemaContent: JSONSchema): Promise<void> {
     const id = normalizeId(schemaId);
-    this.getOrAddSchemaHandle(id, schemaContent);
+    const schemaHandle = this.schemasById[id];
+    if (schemaHandle) {
+      schemaHandle.setSchemaContent(schemaContent);
+      this.clearDependentResolvedSchemas(id);
+    } else {
+      this.addSchemaHandle(id, schemaContent);
+    }
     this.schemaPriorityMapping.set(id, new Set<SchemaPriority>().add(SchemaPriority.Settings));
     return Promise.resolve(undefined);
   }
@@ -1642,6 +1668,14 @@ export class YAMLSchemaService implements IJSONSchemaService {
    * Add content to a specified schema at a specified path
    */
   public async addContent(additions: SchemaAdditions): Promise<void> {
+    const edited = await this.editSchemaSource(additions.schema, additions.path, (section) => {
+      section[additions.key] = additions.content;
+      return true;
+    });
+    if (edited) {
+      return;
+    }
+    // The path only exists once $refs are resolved (it runs through a $ref), so edit the resolved schema instead.
     const schema = await this.getResolvedSchema(additions.schema);
     if (schema) {
       const resolvedSchemaLocation = this.resolveJSONSchemaToSection(schema.schema, additions.path);
@@ -1649,7 +1683,7 @@ export class YAMLSchemaService implements IJSONSchemaService {
       if (typeof resolvedSchemaLocation === 'object') {
         resolvedSchemaLocation[additions.key] = additions.content;
       }
-      await this.saveSchema(additions.schema, schema.schema);
+      this.schemaPriorityMapping.set(normalizeId(additions.schema), new Set<SchemaPriority>().add(SchemaPriority.Settings));
     }
   }
 
@@ -1657,6 +1691,17 @@ export class YAMLSchemaService implements IJSONSchemaService {
    * Delete content in a specified schema at a specified path
    */
   public async deleteContent(deletions: SchemaDeletions): Promise<void> {
+    const edited = await this.editSchemaSource(deletions.schema, deletions.path, (section) => {
+      if (!Object.prototype.hasOwnProperty.call(section, deletions.key)) {
+        return false;
+      }
+      delete section[deletions.key];
+      return true;
+    });
+    if (edited) {
+      return;
+    }
+    // The key only exists once $refs are resolved (it comes from a $ref), so edit the resolved schema instead.
     const schema = await this.getResolvedSchema(deletions.schema);
     if (schema) {
       const resolvedSchemaLocation = this.resolveJSONSchemaToSection(schema.schema, deletions.path);
@@ -1664,20 +1709,68 @@ export class YAMLSchemaService implements IJSONSchemaService {
       if (typeof resolvedSchemaLocation === 'object') {
         delete resolvedSchemaLocation[deletions.key];
       }
-      await this.saveSchema(deletions.schema, schema.schema);
+      this.schemaPriorityMapping.set(normalizeId(deletions.schema), new Set<SchemaPriority>().add(SchemaPriority.Settings));
+    }
+  }
+
+  /**
+   * Edit the source (unresolved) content of a schema and resolve it again, so the edit also reaches every place
+   * the edited section is pulled into through a $ref.
+   * @param schemaId the schema to edit
+   * @param path the path of the section to edit
+   * @param edit applies the edit to the section; returns false when there was nothing to edit
+   * @returns true if the section exists in the source and the edit was applied
+   */
+  private async editSchemaSource(schemaId: string, path: string, edit: (section: JSONSchema) => boolean): Promise<boolean> {
+    const schemaHandle = this.schemasById[normalizeId(schemaId)];
+    if (!schemaHandle) {
+      return false;
+    }
+    const unresolvedSchema = await Promise.resolve(schemaHandle.getUnresolvedSchema());
+    if (unresolvedSchema.errors.length || !unresolvedSchema.schema || typeof unresolvedSchema.schema !== 'object') {
+      return false;
+    }
+    const section = this.resolveJSONSchemaToSection(unresolvedSchema.schema, path);
+    if (!section || typeof section !== 'object' || !edit(section)) {
+      return false;
+    }
+    await this.saveSchema(schemaId, unresolvedSchema.schema);
+    return true;
+  }
+
+  /**
+   * Drop the resolved copy of every schema that pulls in the given schema through a $ref, directly or not.
+   * Their sources are kept, so they are resolved again with the new content on next use.
+   * @param id the normalized id of the schema that changed
+   */
+  private clearDependentResolvedSchemas(id: string): void {
+    const toWalk = [id];
+    const seen = new Set<string>(toWalk);
+    while (toWalk.length) {
+      const curr = toWalk.pop();
+      for (const handle of Object.values(this.schemasById)) {
+        if (handle.dependencies[curr] && !seen.has(handle.uri)) {
+          seen.add(handle.uri);
+          toWalk.push(handle.uri);
+          handle.clearResolvedSchema();
+        }
+      }
     }
   }
 
   /**
    * Take a JSON Schema and the path that you would like to get to
-   * @returns the JSON Schema resolved at that specific path
+   * @returns the JSON Schema resolved at that specific path, or undefined if the path does not exist
    */
-  private resolveJSONSchemaToSection(schema: JSONSchema, paths: string): JSONSchema {
+  private resolveJSONSchemaToSection(schema: JSONSchema, paths: string): JSONSchema | undefined {
     const splitPathway = paths.split(PATH_SEP);
     let resolvedSchemaLocation = schema;
     for (const path of splitPathway) {
       if (path === '') {
         continue;
+      }
+      if (!resolvedSchemaLocation || typeof resolvedSchemaLocation !== 'object') {
+        return undefined;
       }
       this.resolveNext(resolvedSchemaLocation, path);
       resolvedSchemaLocation = resolvedSchemaLocation[path];
