@@ -207,6 +207,38 @@ Specify `yaml.kubernetesVersion` to choose the Kubernetes schema version:
 
 If `yaml.kubernetesVersion` is not set, the language server uses the default Kubernetes version.
 
+#### Multiple schemas for one file
+
+When several `yaml.schemas` entries match the same file, the file must be valid against all of them.
+
+To accept a file that matches any one of several schemas instead, create a schema that references them with `anyOf` (or `oneOf`) and associate that schema with the file:
+
+```json
+{
+  "anyOf": [{ "$ref": "./person.schema.json" }, { "$ref": "https://json.schemastore.org/bowerrc" }]
+}
+```
+
+Relative `$ref` paths are resolved from the location of the referencing schema.
+
+For a file with multiple YAML documents separated by `---`, use the `schemaSequence` extension to apply a different schema to each document, in order:
+
+```json
+{
+  "schemaSequence": [{ "$ref": "./person.schema.json" }, { "$ref": "https://json.schemastore.org/bowerrc" }]
+}
+```
+
+Associate the combined schema like any other schema:
+
+```json
+{
+  "yaml.schemas": {
+    "/home/user/combined.schema.json": "*.yaml"
+  }
+}
+```
+
 ## Suppressing diagnostics
 
 To hide diagnostics for a specific YAML line, add a suppression comment immediately before that line. To disable schema validation for an entire file, see [Disabling schema validation](#disabling-schema-validation).
