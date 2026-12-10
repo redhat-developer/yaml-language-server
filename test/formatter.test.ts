@@ -350,7 +350,7 @@ list:
         }
       });
 
-      it('forces the preferred quote style even when the string contains quotes', async () => {
+      it('consistently uses the preferred quote even when the string contains quotes', async () => {
         const content = String.raw`a: "say \"hi\""
 b: 'don''t'
 c: 'C:\path "x"'
@@ -370,31 +370,31 @@ d: "tab\t'q'"
 e: "plain"
 `;
 
-        assert.equal((await parseSetup(content, { quoteStyle: 'single', singleQuote: false }))[0]?.newText, single);
-        assert.equal((await parseSetup(content, { quoteStyle: 'double', singleQuote: true }))[0]?.newText, double);
+        assert.equal((await parseSetup(content, { quoteStyle: 'consistent', singleQuote: true }))[0]?.newText, single);
+        assert.equal((await parseSetup(content, { quoteStyle: 'consistent', singleQuote: false }))[0]?.newText, double);
       });
 
-      it("uses Prettier's quote handling when quoteStyle is not set", async () => {
+      it('avoids escapes by default, preferring the singleQuote setting otherwise', async () => {
         const content = String.raw`a: "say \"hi\""
 b: 'don''t'
 c: "plain"
 `;
 
-        // Prettier picks whichever quote needs fewer escapes; singleQuote only applies to the rest.
-        assert.equal(
-          (await parseSetup(content, {}))[0]?.newText,
-          String.raw`a: 'say "hi"'
+        const preferDouble = String.raw`a: 'say "hi"'
 b: "don't"
 c: "plain"
-`
-        );
-        assert.equal(
-          (await parseSetup(content, { quoteStyle: null, singleQuote: true }))[0]?.newText,
-          String.raw`a: 'say "hi"'
+`;
+        const preferSingle = String.raw`a: 'say "hi"'
 b: "don't"
 c: 'plain'
-`
-        );
+`;
+
+        // Prettier picks whichever quote needs fewer escapes; singleQuote only applies to the rest.
+        assert.equal((await parseSetup(content, { quoteStyle: 'avoidEscapes' }))[0]?.newText, preferDouble);
+        assert.equal((await parseSetup(content, { quoteStyle: 'avoidEscapes', singleQuote: true }))[0]?.newText, preferSingle);
+        // Unset or invalid quoteStyle behaves like avoidEscapes.
+        assert.equal((await parseSetup(content, {}))[0]?.newText, preferDouble);
+        assert.equal((await parseSetup(content, { quoteStyle: null, singleQuote: true }))[0]?.newText, preferSingle);
       });
 
       it('keeps line wrapping when changing the quote style of long strings', async () => {
@@ -404,7 +404,7 @@ double: "say \"hi\" to everyone in this sentence that is far too long"
         const options = { tabSize: 2, proseWrap: 'always', printWidth: 30 };
 
         assert.equal(
-          (await parseSetup(content, { ...options, quoteStyle: 'single' }))[0]?.newText,
+          (await parseSetup(content, { ...options, quoteStyle: 'consistent', singleQuote: true }))[0]?.newText,
           String.raw`single:
   'don''t wrap this sentence
   it''s far too long for the
@@ -416,7 +416,7 @@ double:
 `
         );
         assert.equal(
-          (await parseSetup(content, { ...options, quoteStyle: 'double' }))[0]?.newText,
+          (await parseSetup(content, { ...options, quoteStyle: 'consistent' }))[0]?.newText,
           String.raw`single:
   "don't wrap this sentence
   it's far too long for the

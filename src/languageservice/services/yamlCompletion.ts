@@ -27,7 +27,6 @@ import { matchOffsetToDocument } from '../utils/arrUtils.js';
 import { guessIndentation } from '../utils/indentationGuesser.js';
 import { TextBuffer } from '../utils/textBuffer.js';
 import type { LanguageSettings } from '../yamlLanguageService.js';
-import { getQuoteStyle } from './yamlFormatter.js';
 import type { ResolvedSchema, YAMLSchemaService } from './yamlSchemaService.js';
 import type { JSONSchema, JSONSchemaRef } from '../jsonSchema.js';
 import type { StringifySettings } from '../utils/json.js';
@@ -95,8 +94,7 @@ export class YamlCompletion {
     }
     this.customTags = languageSettings.customTags;
     this.yamlVersion = languageSettings.yamlVersion;
-    const quoteStyle = getQuoteStyle(yamlSettings?.yamlFormatterSettings);
-    this.isSingleQuote = quoteStyle ? quoteStyle === 'single' : yamlSettings?.yamlFormatterSettings?.singleQuote === true;
+    this.isSingleQuote = yamlSettings?.yamlFormatterSettings?.singleQuote || false;
     this.configuredIndentation = languageSettings.indentation;
     this.disableDefaultProperties = languageSettings.disableDefaultProperties;
     this.parentSkeletonSelectedFirst = languageSettings.parentSkeletonSelectedFirst;
