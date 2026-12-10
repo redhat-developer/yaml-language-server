@@ -155,10 +155,9 @@ export interface SchemaConfiguration {
   schema?: JSONSchema;
 }
 
-export type QuoteStyle = 'double' | 'single' | 'preserve';
+export type QuoteStyle = 'avoidEscapes' | 'consistent' | 'preserve';
 
 export interface CustomFormatterOptions {
-  /** @deprecated Use `quoteStyle` instead. Only used when `quoteStyle` is not set. */
   singleQuote?: boolean;
   quoteStyle?: QuoteStyle;
   bracketSpacing?: boolean;

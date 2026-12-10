@@ -14,20 +14,20 @@ import * as estreePlugin from 'prettier/plugins/estree';
 import { format } from 'prettier/standalone';
 import type { TextDocument } from 'vscode-languageserver-textdocument';
 
+const quoteStyles: readonly QuoteStyle[] = ['avoidEscapes', 'consistent', 'preserve'];
+
 /**
- * Returns the configured quote style, or `undefined` when `quoteStyle` is unset or invalid.
- * In that case Prettier's own quote handling is used with the deprecated `singleQuote` setting.
+ * Returns the configured quote style, defaulting to `avoidEscapes` when `quoteStyle` is unset or invalid.
  */
-export function getQuoteStyle(options: CustomFormatterOptions | undefined): QuoteStyle | undefined {
-  const quoteStyle = options?.quoteStyle;
-  return quoteStyle === 'double' || quoteStyle === 'single' || quoteStyle === 'preserve' ? quoteStyle : undefined;
+function getQuoteStyle(options: CustomFormatterOptions): QuoteStyle {
+  return quoteStyles.includes(options.quoteStyle) ? options.quoteStyle : 'avoidEscapes';
 }
 
 const yamlPrinter = yamlPlugin.printers.yaml;
 
 /**
  * Prettier picks whichever quote needs fewer escapes, ignoring `singleQuote` for strings containing quotes.
- * This printer forces each quoted string to use the original quote (`preserve`) or the preferred one.
+ * This printer forces each quoted string to use its original quote (`preserve`) or the preferred one (`consistent`).
  */
 function createQuotePlugin(preserveQuotes: boolean): Plugin {
   return {
@@ -76,7 +76,7 @@ function createQuotePlugin(preserveQuotes: boolean): Plugin {
   };
 }
 
-const quotePlugin = createQuotePlugin(false);
+const consistentQuotesPlugin = createQuotePlugin(false);
 const preserveQuotesPlugin = createQuotePlugin(true);
 
 export class YAMLFormatter {
@@ -103,7 +103,7 @@ export class YAMLFormatter {
       const prettierOptions: Options = {
         parser: 'yaml',
         plugins: [
-          quoteStyle === undefined ? yamlPlugin : quoteStyle === 'preserve' ? preserveQuotesPlugin : quotePlugin,
+          quoteStyle === 'avoidEscapes' ? yamlPlugin : quoteStyle === 'preserve' ? preserveQuotesPlugin : consistentQuotesPlugin,
           estreePlugin,
         ],
 
@@ -111,7 +111,7 @@ export class YAMLFormatter {
         tabWidth: (options.tabWidth as number) || options.tabSize,
 
         // --- CustomFormatterOptions ---
-        singleQuote: quoteStyle === undefined ? options.singleQuote : quoteStyle === 'single',
+        singleQuote: options.singleQuote,
         bracketSpacing: options.bracketSpacing,
         // 'preserve' is the default for Options.proseWrap. See also server.ts
         proseWrap: 'always' === options.proseWrap ? 'always' : 'never' === options.proseWrap ? 'never' : 'preserve',
