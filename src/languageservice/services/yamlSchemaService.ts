@@ -985,13 +985,7 @@ export class YAMLSchemaService implements IJSONSchemaService {
       return _isHttpUri(resolvedParentId) ? resolvedParentId : undefined;
     };
 
-    const _getRemoteDirectory = (pathname: string): string => {
-      const normalized = path.posix.normalize(pathname || PATH_SEP);
-      if (normalized.endsWith(PATH_SEP)) {
-        return normalized.length > 1 ? normalized.slice(0, -1) : PATH_SEP;
-      }
-      return path.posix.dirname(normalized);
-    };
+    const _getRemoteDirectory = (pathname: string): string => pathname.slice(0, pathname.lastIndexOf(PATH_SEP) + 1);
 
     const _resolveRefUri = (parentSchemaURL: string, refUri: string): string => {
       const resolvedAgainstParent = _resolveAgainstBase(parentSchemaURL, refUri);
@@ -1005,6 +999,7 @@ export class YAMLSchemaService implements IJSONSchemaService {
     const _resolveLocalSiblingFromRemoteUri = (
       parentSchemaSourceUri: string,
       parentSchemaURL: string,
+      refUri: string,
       resolvedRefUri: string
     ): string | undefined => {
       try {
@@ -1024,6 +1019,10 @@ export class YAMLSchemaService implements IJSONSchemaService {
 
         const localFileName = path.posix.basename(targetUri.path);
         if (!localFileName) return undefined;
+
+        const hasRemoteHost = _isHttpUri(refUri) || refUri.startsWith('//');
+        if (hasRemoteHost && localFileName === path.posix.basename(parentUri.path)) return undefined;
+
         const localDir = path.posix.dirname(parentUri.path);
         const localPath = path.posix.join(localDir, localFileName);
         return parentUri.with({ path: localPath, query: targetUri.query, fragment: targetUri.fragment }).toString();
@@ -1129,7 +1128,7 @@ export class YAMLSchemaService implements IJSONSchemaService {
       const localSiblingUri =
         embeddedTarget || bundledMetaSchemas.has(normalizeSchemaDraftUri(resolvedUri))
           ? undefined
-          : _resolveLocalSiblingFromRemoteUri(parentSchemaSourceUri, parentSchemaURL, resolvedUri);
+          : _resolveLocalSiblingFromRemoteUri(parentSchemaSourceUri, parentSchemaURL, node._$ref ?? uri, resolvedUri);
       const targetUris = localSiblingUri && localSiblingUri !== resolvedUri ? [localSiblingUri, resolvedUri] : [resolvedUri];
       return _resolveByUri(targetUris);
     };
