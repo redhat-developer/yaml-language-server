@@ -848,6 +848,175 @@ address:
     assert.deepEqual(hello_world_schema.schema.enum, ['test1', 'test2']);
   });
 
+  describe('Modifying a schema section that is pulled in through a $ref', () => {
+    const schemaUri = 'https://schema.example/schema.json';
+    const typeSchema = (): JsonSchema.JSONSchema => ({
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      $id: schemaUri,
+      $ref: '#/$defs/myobject',
+      $defs: {
+        myobject: {
+          type: 'object',
+          properties: {
+            myType: { type: 'string' },
+            myProperties: { type: 'object' },
+          },
+        },
+      },
+    });
+    const allOf: JsonSchema.JSONSchema[] = [
+      {
+        if: { properties: { myType: { const: 'first' } } },
+        then: { properties: { myProperties: { properties: { myFirstProperty: { type: 'string' } } } } },
+      },
+    ];
+
+    it('adds a new keyword to the referenced definition', async () => {
+      const service = new SchemaService.YAMLSchemaService(requestServiceMock, workspaceContext);
+      service.saveSchema(schemaUri, typeSchema());
+      // resolve once first: the edit must reach a schema that was already resolved
+      await service.getResolvedSchema(schemaUri);
+
+      await service.addContent({
+        action: MODIFICATION_ACTIONS.add,
+        schema: schemaUri,
+        path: '$defs/myobject',
+        key: 'allOf',
+        content: allOf,
+      });
+
+      const resolved = await service.getResolvedSchema(schemaUri);
+      assert.deepStrictEqual(resolved.schema.allOf?.length, 1);
+      const then = (resolved.schema.allOf[0] as JsonSchema.JSONSchema).then as JsonSchema.JSONSchema;
+      assert.ok((then.properties?.myProperties as JsonSchema.JSONSchema)?.properties?.myFirstProperty);
+    });
+
+    it('replaces the whole referenced definition', async () => {
+      const service = new SchemaService.YAMLSchemaService(requestServiceMock, workspaceContext);
+      service.saveSchema(schemaUri, typeSchema());
+      await service.getResolvedSchema(schemaUri);
+
+      await service.addContent({
+        action: MODIFICATION_ACTIONS.add,
+        schema: schemaUri,
+        path: '$defs',
+        key: 'myobject',
+        content: {
+          type: 'object',
+          properties: {
+            myType: { type: 'string', enum: ['first', 'second'] },
+          },
+          allOf,
+        },
+      });
+
+      const resolved = await service.getResolvedSchema(schemaUri);
+      assert.deepStrictEqual((resolved.schema.properties?.myType as JsonSchema.JSONSchema)?.enum, ['first', 'second']);
+      assert.strictEqual(resolved.schema.properties?.myProperties, undefined);
+      assert.strictEqual(resolved.schema.allOf?.length, 1);
+    });
+
+    it('can be applied several times in a row', async () => {
+      const service = new SchemaService.YAMLSchemaService(requestServiceMock, workspaceContext);
+      service.saveSchema(schemaUri, typeSchema());
+      await service.getResolvedSchema(schemaUri);
+
+      await service.addContent({
+        action: MODIFICATION_ACTIONS.add,
+        schema: schemaUri,
+        path: '$defs/myobject/properties/myType',
+        key: 'enum',
+        content: ['first', 'second'],
+      });
+      await service.addContent({
+        action: MODIFICATION_ACTIONS.add,
+        schema: schemaUri,
+        path: '$defs/myobject',
+        key: 'allOf',
+        content: allOf,
+      });
+
+      const resolved = await service.getResolvedSchema(schemaUri);
+      assert.deepStrictEqual((resolved.schema.properties?.myType as JsonSchema.JSONSchema)?.enum, ['first', 'second']);
+      assert.strictEqual(resolved.schema.allOf?.length, 1);
+    });
+
+    it('removes a keyword from the referenced definition', async () => {
+      const service = new SchemaService.YAMLSchemaService(requestServiceMock, workspaceContext);
+      const schema = typeSchema();
+      schema.$defs.myobject.allOf = allOf;
+      service.saveSchema(schemaUri, schema);
+      await service.getResolvedSchema(schemaUri);
+
+      await service.deleteContent({
+        action: MODIFICATION_ACTIONS.delete,
+        schema: schemaUri,
+        path: '$defs/myobject',
+        key: 'allOf',
+      });
+
+      const resolved = await service.getResolvedSchema(schemaUri);
+      assert.strictEqual(resolved.schema.allOf, undefined);
+    });
+
+    it('reaches schemas that $ref the modified schema', async () => {
+      const service = new SchemaService.YAMLSchemaService(requestServiceMock, workspaceContext);
+      service.saveSchema(schemaUri, typeSchema());
+      service.saveSchema('https://schema.example/wrapper.json', {
+        properties: { item: { $ref: schemaUri } },
+      });
+      await service.getResolvedSchema('https://schema.example/wrapper.json');
+
+      await service.addContent({
+        action: MODIFICATION_ACTIONS.add,
+        schema: schemaUri,
+        path: '$defs/myobject/properties/myType',
+        key: 'enum',
+        content: ['first', 'second'],
+      });
+
+      const resolved = await service.getResolvedSchema('https://schema.example/wrapper.json');
+      assert.deepStrictEqual(
+        ((resolved.schema.properties?.item as JsonSchema.JSONSchema)?.properties?.myType as JsonSchema.JSONSchema)?.enum,
+        ['first', 'second']
+      );
+    });
+
+    it('is used for completion', async () => {
+      languageService.configure(new ServiceSetup().withCompletion().languageSettings);
+      languageService.addSchema(schemaUri, typeSchema());
+      const content = `# yaml-language-server: $schema=${schemaUri}\nmyType: first\nmyProperties:\n  `;
+      const document = setupTextDocument(content);
+      // complete once so the schema is resolved before it is modified
+      await languageService.doComplete(document, Position.create(3, 2), false);
+
+      await languageService.modifySchemaContent({
+        action: MODIFICATION_ACTIONS.add,
+        schema: schemaUri,
+        path: '$defs/myobject',
+        key: 'allOf',
+        content: allOf,
+      });
+
+      const result = await languageService.doComplete(document, Position.create(3, 2), false);
+      assert.deepStrictEqual(
+        result.items.map((item) => item.label),
+        ['myFirstProperty']
+      );
+    });
+  });
+
+  it('Saving a schema replaces an existing one', async () => {
+    const service = new SchemaService.YAMLSchemaService(requestServiceMock, workspaceContext);
+    service.saveSchema('hello_world', { enum: ['test1', 'test2'] });
+    await service.getResolvedSchema('hello_world');
+
+    service.saveSchema('hello_world', { enum: ['test3'] });
+
+    const hello_world_schema = await service.getResolvedSchema('hello_world');
+    assert.deepStrictEqual(hello_world_schema.schema.enum, ['test3']);
+  });
+
   it('Deleting an existing schema', async () => {
     const service = new SchemaService.YAMLSchemaService(schemaRequestServiceForURL, workspaceContext);
     service.saveSchema('hello_world', {
