@@ -630,6 +630,14 @@ npm test
 
 This command compiles the TypeScript files before running the tests.
 
+The validator is also checked against the [JSON Schema Test Suite](https://github.com/json-schema-org/JSON-Schema-Test-Suite). Those tests are skipped until the suite is fetched (CI does this):
+
+```sh
+npm run fetch-json-schema-test-suite
+```
+
+Tests the validator is known to fail are listed in `test/fixtures/jsonSchemaTestSuite.knownFailures.json`. After fixing a validator bug, or after moving the suite to a newer commit in `scripts/fetch-json-schema-test-suite.js`, refresh that list with `UPDATE_KNOWN_FAILURES=1 npm test`.
+
 ### CI
 
 GitHub Actions publish each change in the `main` branch to the [npm registry](https://www.npmjs.com/package/yaml-language-server) with the `next` tag.

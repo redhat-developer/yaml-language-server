@@ -60,6 +60,9 @@ jobs:
           # Used to differentiate multiple results for one commit
           category: eslint
 
+      - name: Fetch JSON Schema Test Suite
+        run: npm run fetch-json-schema-test-suite
+
       # Run tests
       - name: Run Test
         run: npm run coveralls
