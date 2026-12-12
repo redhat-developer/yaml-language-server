@@ -9,9 +9,12 @@
  *
  * `npm run fetch-json-schema-test-suite` puts the suite, pinned to a commit, in test/JSON-Schema-Test-Suite; these
  * tests are skipped when it is not there. Tests the validator is known to get wrong are listed in
- * fixtures/jsonSchemaTestSuite.knownFailures.json. A test case fails if a test outside that list gives the wrong
- * result, and also if a listed test now passes, so that fixed bugs get taken off the list.
- * Run with UPDATE_KNOWN_FAILURES=1 to rewrite the list from the current results.
+ * fixtures/jsonSchemaTestSuite.knownFailures.json, per dialect and per representation. A test case fails if a test
+ * outside that list gives the wrong result, and also if a listed test now passes, so that fixed bugs get taken off
+ * the list. Run with UPDATE_KNOWN_FAILURES=1 to rewrite the list from the current results.
+ *
+ * Every instance is validated twice: as its JSON text (JSON is YAML), and converted to YAML, since the two go
+ * through different parts of the YAML parser.
  */
 
 import { describe, it, before, after } from 'node:test';
@@ -19,6 +22,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { TextDocument } from 'vscode-languageserver-textdocument';
+import { stringify } from 'yaml';
 import type { LanguageService } from '../src/index.js';
 import { getLanguageService } from '../src/index.js';
 import type { JSONSchema } from '../src/languageservice/jsonSchema.js';
@@ -59,6 +63,15 @@ const DIALECTS: { name: string; release: number; metaSchema: string }[] = [
  * `format-annotation` are skipped, and those tagged `format-assertion` only run when they use these formats.
  */
 const ASSERTED_FORMATS = new Set(['uri', 'uri-reference', ...Object.keys(formats)]);
+
+/** How an instance is written into the YAML document under validation. */
+const REPRESENTATIONS: { name: string; render: (data: unknown) => string }[] = [
+  { name: 'json', render: (data) => JSON.stringify(data, null, 2) },
+  { name: 'yaml', render: (data) => stringify(data) },
+];
+
+/** Known failures by dialect, then by representation. */
+type KnownFailures = { [dialect: string]: { [representation: string]: string[] } };
 
 const KNOWN_FAILURES_FILE = path.join(import.meta.dirname, '../../test/fixtures/jsonSchemaTestSuite.knownFailures.json');
 const UPDATE_KNOWN_FAILURES = !!process.env.UPDATE_KNOWN_FAILURES;
@@ -114,7 +127,7 @@ function withDialect(schema: JSONSchema | boolean, metaSchema: string): JSONSche
   return typeof schema === 'object' ? { $schema: metaSchema, ...schema } : schema;
 }
 
-function readKnownFailures(): { [dialect: string]: string[] } {
+function readKnownFailures(): KnownFailures {
   return JSON.parse(readFileSync(KNOWN_FAILURES_FILE, 'utf8'));
 }
 
@@ -125,10 +138,11 @@ describe('JSON Schema Test Suite', { skip: SUITE_MISSING && 'run `npm run fetch-
   const suiteFiles = readdirSync(SUITE_TESTS_DIR)
     .filter((file) => file.endsWith('.json'))
     .sort();
-  const knownFailures = UPDATE_KNOWN_FAILURES ? {} : readKnownFailures();
-  const currentFailures: { [dialect: string]: string[] } = {};
+  const knownFailures: KnownFailures = UPDATE_KNOWN_FAILURES ? {} : readKnownFailures();
+  const currentFailures: KnownFailures = {};
 
   let externalSchemas: { [uri: string]: string } = {};
+
   let languageService: LanguageService;
 
   before(() => {
@@ -151,7 +165,12 @@ describe('JSON Schema Test Suite', { skip: SUITE_MISSING && 'run `npm run fetch-
   /**
    * Validates every test of a test case and returns the descriptions of the tests that gave the wrong result.
    */
-  async function runTestCase(testCase: SuiteTestCase, metaSchema: string, caseId: string): Promise<string[]> {
+  async function runTestCase(
+    testCase: SuiteTestCase,
+    metaSchema: string,
+    caseId: string,
+    render: (data: unknown) => string
+  ): Promise<string[]> {
     const schemaUri = `https://json-schema-test-suite.local/${encodeURIComponent(caseId)}/schema.json`;
     const documentUri = `file:///json-schema-test-suite/${encodeURIComponent(caseId)}.yaml`;
     externalSchemas = {};
@@ -166,8 +185,7 @@ describe('JSON Schema Test Suite', { skip: SUITE_MISSING && 'run `npm run fetch-
     const wrong: string[] = [];
     for (const test of testCase.tests) {
       yamlDocumentsCache.clear();
-      // JSON is YAML, so the instance can be validated as it is
-      const document = TextDocument.create(documentUri, 'yaml', 0, JSON.stringify(test.data, null, 2));
+      const document = TextDocument.create(documentUri, 'yaml', 0, render(test.data));
       let valid: boolean;
       try {
         const diagnostics = await languageService.doValidation(document, false);
@@ -182,38 +200,52 @@ describe('JSON Schema Test Suite', { skip: SUITE_MISSING && 'run `npm run fetch-
     return wrong;
   }
 
+  const suite = suiteFiles.map((file) => ({
+    file,
+    testCases: (JSON.parse(readFileSync(path.join(SUITE_TESTS_DIR, file), 'utf8')) as SuiteFile).tests,
+  }));
+
   for (const dialect of DIALECTS) {
     describe(dialect.name, () => {
-      currentFailures[dialect.name] = [];
-      const expectedFailures = new Set(knownFailures[dialect.name] ?? []);
+      currentFailures[dialect.name] = {};
 
-      for (const file of suiteFiles) {
-        const suiteFile: SuiteFile = JSON.parse(readFileSync(path.join(SUITE_TESTS_DIR, file), 'utf8'));
-        const testCases = suiteFile.tests.filter(
-          (testCase) => isCompatible(testCase.compatibility, dialect.release) && isSupported(testCase)
-        );
-        if (testCases.length === 0) {
-          continue;
-        }
+      for (const representation of REPRESENTATIONS) {
+        describe(`instances as ${representation.name.toUpperCase()}`, () => {
+          const failures: string[] = [];
+          currentFailures[dialect.name][representation.name] = failures;
+          const expectedFailures = new Set(knownFailures[dialect.name]?.[representation.name] ?? []);
 
-        it(file, async () => {
-          const unexpected: string[] = [];
-          for (const [index, testCase] of testCases.entries()) {
-            const caseId = `${file}#${index}`;
-            const wrong = await runTestCase(testCase, dialect.metaSchema, `${dialect.name}/${caseId}`);
-            const wrongIds = new Set(wrong.map((description) => `${file} | ${testCase.description} | ${description}`));
-            currentFailures[dialect.name].push(...wrongIds);
-            for (const test of testCase.tests) {
-              const id = `${file} | ${testCase.description} | ${test.description}`;
-              if (wrongIds.has(id) && !expectedFailures.has(id)) {
-                unexpected.push(`wrong result (expected ${test.valid ? 'valid' : 'invalid'}): ${id}`);
-              } else if (!wrongIds.has(id) && expectedFailures.has(id)) {
-                unexpected.push(`now passes, remove it from the known failures: ${id}`);
-              }
+          for (const { file, testCases: allTestCases } of suite) {
+            const testCases = allTestCases.filter(
+              (testCase) => isCompatible(testCase.compatibility, dialect.release) && isSupported(testCase)
+            );
+            if (testCases.length === 0) {
+              continue;
             }
-          }
-          if (!UPDATE_KNOWN_FAILURES) {
-            assert.deepEqual(unexpected, []);
+
+            describe(file, () => {
+              for (const [index, testCase] of testCases.entries()) {
+                it(testCase.description, async () => {
+                  const caseId = `${dialect.name}/${representation.name}/${file}#${index}`;
+                  const wrong = new Set(await runTestCase(testCase, dialect.metaSchema, caseId, representation.render));
+                  const unexpected: string[] = [];
+                  for (const test of testCase.tests) {
+                    const id = `${file} | ${testCase.description} | ${test.description}`;
+                    if (wrong.has(test.description)) {
+                      failures.push(id);
+                    }
+                    if (wrong.has(test.description) && !expectedFailures.has(id)) {
+                      unexpected.push(`wrong result (expected ${test.valid ? 'valid' : 'invalid'}): ${id}`);
+                    } else if (!wrong.has(test.description) && expectedFailures.has(id)) {
+                      unexpected.push(`now passes, remove it from the known failures: ${id}`);
+                    }
+                  }
+                  if (!UPDATE_KNOWN_FAILURES) {
+                    assert.deepEqual(unexpected, []);
+                  }
+                });
+              }
+            });
           }
         });
       }
