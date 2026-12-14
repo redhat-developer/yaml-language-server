@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import type { Connection } from 'vscode-languageserver';
+import type { CancellationToken, Connection, Disposable } from 'vscode-languageserver';
 import type {
   CodeActionParams,
   DidChangeWatchedFilesParams,
@@ -63,12 +63,12 @@ export class LanguageHandlers {
 
   public registerHandlers(): void {
     this.connection.onDocumentLinks((params) => this.documentLinkHandler(params));
-    this.connection.onDocumentSymbol((documentSymbolParams) => this.documentSymbolHandler(documentSymbolParams));
+    this.connection.onDocumentSymbol((params, token) => this.withItemLimit(token, () => this.documentSymbolHandler(params)));
     this.connection.onDocumentFormatting((formatParams) => this.formatterHandler(formatParams));
     this.connection.onHover((textDocumentPositionParams) => this.hoverHandler(textDocumentPositionParams));
     this.connection.onCompletion((textDocumentPosition) => this.completionHandler(textDocumentPosition));
     this.connection.onDidChangeWatchedFiles((change) => this.watchedFilesHandler(change));
-    this.connection.onFoldingRanges((params) => this.foldingRangeHandler(params));
+    this.connection.onFoldingRanges((params, token) => this.withItemLimit(token, () => this.foldingRangeHandler(params)));
     this.connection.onSelectionRanges((params) => this.selectionRangeHandler(params));
     this.connection.onCodeAction((params) => this.codeActionHandler(params));
     this.connection.onDocumentOnTypeFormatting((params) => this.formatOnTypeHandler(params));
@@ -80,6 +80,22 @@ export class LanguageHandlers {
 
     this.yamlSettings.documents.onDidChangeContent((change) => this.cancelLimitExceededWarnings(change.document.uri));
     this.yamlSettings.documents.onDidClose((event) => this.cancelLimitExceededWarnings(event.document.uri));
+  }
+
+  private withItemLimit<T>(token: CancellationToken, provide: () => T | Promise<T>): T | Promise<T | undefined> {
+    const { hasConfigurationCapability, itemLimitReady } = this.yamlSettings;
+    if (!hasConfigurationCapability || !itemLimitReady) {
+      return provide();
+    }
+
+    let listener: Disposable;
+    const cancelled = new Promise<void>((resolve) => {
+      listener = token.onCancellationRequested(resolve);
+    });
+    return Promise.race([itemLimitReady, cancelled]).then(() => {
+      listener.dispose();
+      return token.isCancellationRequested ? undefined : provide();
+    });
   }
 
   documentLinkHandler(params: DocumentLinkParams): Promise<DocumentLink[]> {
