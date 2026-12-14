@@ -19,6 +19,8 @@ import type { ValidationHandler } from './validationHandlers.js';
 
 export class SettingsHandler {
   private schemaSettings: SchemasSettings[] | undefined;
+  private settingsVersion = 0;
+  private releaseItemLimit?: () => void;
 
   constructor(
     private readonly connection: Connection,
@@ -44,28 +46,42 @@ export class SettingsHandler {
    *  The server pull the 'yaml', 'http.proxy', 'http.proxyStrictSSL', '[yaml]' settings sections
    */
   pullConfiguration(): Promise<void> {
-    const configurationPullPromise = this.doPullConfiguration();
+    const configurationPullPromise = this.getClientSettings().then((settings) => this.setConfiguration(settings));
     this.yamlSettings.configurationPullPromise = configurationPullPromise.catch(() => undefined);
     return configurationPullPromise;
   }
 
-  private async doPullConfiguration(): Promise<void> {
-    const config = await this.connection.workspace.getConfiguration([
-      { section: 'yaml' },
-      { section: 'http' },
-      { section: '[yaml]' },
-      { section: 'editor' },
-    ]);
-    const settings: Readonly<Settings> = {
-      yaml: config[0],
-      http: {
-        proxy: config[1]?.proxy ?? '',
-        proxyStrictSSL: config[1]?.proxyStrictSSL ?? false,
-      },
-      yamlEditor: config[2],
-      vscodeEditor: config[3],
-    };
-    await this.setConfiguration(settings);
+  private async getClientSettings(): Promise<Settings> {
+    // Schema associations can trigger another pull during startup. Share the wait
+    // so the latest reply can release all requests, even if an older reply is late.
+    const version = ++this.settingsVersion;
+    this.yamlSettings.itemLimitReady ??= new Promise<void>((resolve) => {
+      this.releaseItemLimit = resolve;
+    });
+    try {
+      const [yaml, http, yamlEditor, vscodeEditor] = await this.connection.workspace.getConfiguration([
+        { section: 'yaml' },
+        { section: 'http' },
+        { section: '[yaml]' },
+        { section: 'editor' },
+      ]);
+      if (version === this.settingsVersion && yaml) {
+        this.yamlSettings.maxItemsComputed = Math.trunc(Math.max(0, Number(yaml.maxItemsComputed))) || 5000;
+      }
+      return {
+        yaml,
+        http: { proxy: http?.proxy ?? '', proxyStrictSSL: http?.proxyStrictSSL ?? false },
+        yamlEditor,
+        vscodeEditor,
+      };
+    } finally {
+      // Symbols and folds do not need to wait for the SchemaStore catalog.
+      if (version === this.settingsVersion) {
+        this.releaseItemLimit();
+        this.releaseItemLimit = undefined;
+        this.yamlSettings.itemLimitReady = undefined;
+      }
+    }
   }
 
   private async setConfiguration(settings: Settings): Promise<void> {
@@ -104,8 +120,6 @@ export class SettingsHandler {
           ? [settings.yaml.disableSchemaDetection]
           : [];
       this.yamlSettings.customTags = settings.yaml.customTags ? settings.yaml.customTags : [];
-
-      this.yamlSettings.maxItemsComputed = Math.trunc(Math.max(0, Number(settings.yaml.maxItemsComputed))) || 5000;
 
       if (settings.yaml.schemaStore) {
         this.yamlSettings.schemaStoreEnabled = settings.yaml.schemaStore.enable;

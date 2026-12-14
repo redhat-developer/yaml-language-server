@@ -6,14 +6,18 @@
 import { describe, it, beforeEach, afterEach, mock } from 'node:test';
 import type { Mock } from 'node:test';
 import assert from 'node:assert/strict';
+import { PassThrough } from 'node:stream';
+import { setImmediate } from 'node:timers/promises';
 
 import * as chai from 'chai';
 import request from 'request-light';
 import type { Connection, RemoteClient, RemoteWorkspace } from 'vscode-languageserver';
+import { CancellationToken, CancellationTokenSource, createConnection } from 'vscode-languageserver/node';
 import { CodeLensRefreshRequest } from 'vscode-languageserver-protocol';
 import { URI } from 'vscode-uri';
 import type { LanguageService, LanguageSettings, SchemaConfiguration } from '../src/index.js';
 import { SchemaPriority } from '../src/index.js';
+import { LanguageHandlers } from '../src/languageserver/handlers/languageHandlers.js';
 import { SettingsHandler } from '../src/languageserver/handlers/settingsHandlers.js';
 import type { ValidationHandler } from '../src/languageserver/handlers/validationHandlers.js';
 import { EMPTY_SCHEMA_URL } from '../src/languageservice/utils/schemaUrls.js';
@@ -863,6 +867,120 @@ describe('Settings Handlers Tests', () => {
   });
 
   describe('Settings fetch', () => {
+    function setupItemRequests(): {
+      settings: SettingsHandler;
+      counts: (token?: CancellationToken) => Promise<number[]>;
+      warnings: LanguageHandlers['pendingLimitExceededWarnings'];
+      dispose: () => void;
+    } {
+      const server = createConnection(new PassThrough(), new PassThrough());
+      const symbols = mock.method(server, 'onDocumentSymbol');
+      const folds = mock.method(server, 'onFoldingRanges');
+      const validation = validationHandler as ValidationHandler;
+      const doc = setupTextDocument('a: |\n  first\nb: |\n  second\n');
+      mock.method(settingsState.documents, 'get', () => doc);
+      settingsState.capabilities = { textDocument: { foldingRange: {} } };
+      settingsState.hasConfigurationCapability = true;
+      settingsState.maxItemsComputed = 1;
+      const handlers = new LanguageHandlers(server, languageService, settingsState, validation);
+      handlers.registerHandlers();
+      const params = { textDocument: { uri: doc.uri } };
+      return {
+        settings: new SettingsHandler(connection, languageService, settingsState, validation, {} as Telemetry),
+        counts: async (token = CancellationToken.None) => {
+          const results = await Promise.all([
+            symbols.mock.calls[0].arguments[0](params, token, undefined),
+            folds.mock.calls[0].arguments[0](params, token, undefined),
+          ]);
+          return results.map((result) => (Array.isArray(result) ? result.length : 0));
+        },
+        warnings: handlers.pendingLimitExceededWarnings,
+        dispose: () => {
+          clearTimeout(handlers.pendingLimitExceededWarnings[doc.uri]?.timeout);
+          server.dispose();
+        },
+      };
+    }
+
+    it('uses the configured symbol and folding limits before the schema catalog is ready', async () => {
+      const requests = setupItemRequests();
+      let releaseCatalog: () => void;
+      const catalog = new Promise<void>((resolve) => {
+        releaseCatalog = resolve;
+      });
+      xhrStub.mock.mockImplementation(async () => {
+        await catalog;
+        return { status: 200, headers: {}, body: undefined, responseText: '{"schemas":[]}' };
+      });
+      workspaceStub.getConfiguration.mock.mockImplementation(async () => {
+        await setImmediate();
+        return [{ maxItemsComputed: 2 }, {}, {}, {}];
+      });
+      const pull = requests.settings.pullConfiguration();
+      try {
+        assert.deepEqual(await requests.counts(), [2, 2]);
+        assert.deepEqual(requests.warnings, {});
+        assert.equal(workspaceStub.getConfiguration.mock.callCount(), 1);
+        assert.equal(xhrStub.mock.callCount(), 1);
+      } finally {
+        releaseCatalog();
+        await pull;
+        requests.dispose();
+      }
+    });
+
+    it('releases pending requests when the newest settings arrive first', async () => {
+      const requests = setupItemRequests();
+      let releaseFirst: () => void;
+      const firstReply = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      workspaceStub.getConfiguration.mock.mockImplementationOnce(async () => {
+        await firstReply;
+        return [{ maxItemsComputed: 1, schemaStore: { enable: false } }];
+      });
+      workspaceStub.getConfiguration.mock.mockImplementationOnce(
+        async () => [{ maxItemsComputed: 2, schemaStore: { enable: false } }],
+        1
+      );
+
+      const first = requests.settings.pullConfiguration();
+      let counts: number[];
+      const pending = requests.counts().then((result) => {
+        counts = result;
+      });
+      try {
+        await requests.settings.pullConfiguration();
+        await setImmediate();
+        assert.deepEqual(counts, [2, 2]);
+      } finally {
+        releaseFirst();
+        await Promise.all([first, pending]);
+        requests.dispose();
+      }
+      assert.equal(settingsState.maxItemsComputed, 2);
+    });
+
+    it('skips results and warnings for requests cancelled while waiting for settings', async () => {
+      const requests = setupItemRequests();
+      const source = new CancellationTokenSource();
+      workspaceStub.getConfiguration.mock.mockImplementation(async () => {
+        await setImmediate();
+        return [{ maxItemsComputed: 1, schemaStore: { enable: false } }];
+      });
+      const pull = requests.settings.pullConfiguration();
+      try {
+        const result = requests.counts(source.token);
+        source.cancel();
+        assert.deepEqual(await result, [0, 0]);
+        await pull;
+        assert.deepEqual(requests.warnings, {});
+      } finally {
+        source.dispose();
+        requests.dispose();
+      }
+    });
+
     it('should fetch preferences', async () => {
       const settingsHandler = new SettingsHandler(
         connection,

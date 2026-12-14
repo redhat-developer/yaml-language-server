@@ -102,6 +102,7 @@ export class SettingsState {
   };
   keyOrdering = false;
   maxItemsComputed = 5000;
+  itemLimitReady?: Promise<void>;
 
   // File validation helpers
   pendingValidationRequests: { [uri: string]: NodeJS.Timeout } = {};
