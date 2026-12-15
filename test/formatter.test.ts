@@ -374,6 +374,21 @@ e: "plain"
         assert.equal((await parseSetup(content, { quoteStyle: 'consistent', singleQuote: false }))[0]?.newText, double);
       });
 
+      it('converts escaped backslashes and quotes to single quotes, keeping other escapes double-quoted', async () => {
+        const content = String.raw`path: "C:\\Path\\to\\Documents\\myFile.txt"
+mixed: "C:\\it's \"here\""
+newline: "first line\nsecond line"
+`;
+        const expected = String.raw`path: 'C:\Path\to\Documents\myFile.txt'
+mixed: 'C:\it''s "here"'
+newline: "first line\nsecond line"
+`;
+
+        const options = { quoteStyle: 'consistent' as const, singleQuote: true };
+        assert.equal((await parseSetup(content, options))[0]?.newText, expected);
+        assert.deepEqual(await parseSetup(expected, options), []);
+      });
+
       it('avoids escapes by default, preferring the singleQuote setting otherwise', async () => {
         const content = String.raw`a: "say \"hi\""
 b: 'don''t'

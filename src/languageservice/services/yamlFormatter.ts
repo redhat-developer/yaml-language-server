@@ -43,9 +43,9 @@ function createQuotePlugin(preserveQuotes: boolean): Plugin {
           }
 
           const quote = (preserveQuotes ? node.type === 'quoteSingle' : options.singleQuote) ? "'" : '"';
-          // Escape sequences in double quotes have no single-quoted equivalent.
+          // Apart from \\ and \", escape sequences in double quotes have no single-quoted equivalent.
           const raw = options.originalText.slice(node.position.start.offset, node.position.end.offset);
-          if (quote === "'" && node.type === 'quoteDouble' && raw.includes('\\')) {
+          if (quote === "'" && node.type === 'quoteDouble' && raw.replace(/\\[\\"]/g, '').includes('\\')) {
             return printed;
           }
 
@@ -65,7 +65,7 @@ function createQuotePlugin(preserveQuotes: boolean): Plugin {
                 return chunk;
               }
               return quote === "'"
-                ? chunk.replace(/'/g, "''")
+                ? chunk.replace(/\\([\\"])|'/g, (_, escaped) => escaped ?? "''")
                 : chunk.replace(/\\/g, '\\\\').replace(/''/g, "'").replace(/"/g, '\\"');
             });
             return { ...part, contents: [quote, value, quote] };
