@@ -472,6 +472,18 @@ describe('Validation Tests', () => {
         )
       );
     });
+
+    it('Test that minLength and maxLength count code points', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, {
+        type: 'object',
+        properties: {
+          name: { type: 'string', maxLength: 3 },
+          icon: { type: 'string', minLength: 2 },
+        },
+      });
+      const result = await parseSetup('name: "a\\U0001F44Db"\nicon: "\\U0001F44D"');
+      assert.deepStrictEqual(result.map(getDiagnosticMessage), ['String is shorter than the minimum length of 2.']);
+    });
   });
 
   describe('Pattern tests', () => {
@@ -526,6 +538,18 @@ describe('Validation Tests', () => {
       });
       const result = await parseSetup('tesT: true');
       assert.equal(result.length, 0);
+    });
+    it('Test that patternProperties apply to keys matched by properties or an earlier pattern', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, {
+        type: 'object',
+        properties: { port: { type: 'integer' } },
+        patternProperties: { '^x_': { type: 'integer' }, '^p|_port$': { minimum: 1024 } },
+      });
+      const result = await parseSetup('port: 80\nx_port: 80');
+      assert.deepStrictEqual(result.map(getDiagnosticMessage), [
+        'Value is below the minimum of 1024.',
+        'Value is below the minimum of 1024.',
+      ]);
     });
     it('Test an invalid Unicode patternProperty', async () => {
       schemaProvider.addSchema(SCHEMA_ID, {
@@ -879,6 +903,18 @@ describe('Validation Tests', () => {
           `file:///${SCHEMA_ID}`
         )
       );
+    });
+
+    it('Test that uniqueItems detects duplicate objects and arrays', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, {
+        type: 'object',
+        properties: {
+          objects: { type: 'array', uniqueItems: true },
+          arrays: { type: 'array', uniqueItems: true },
+        },
+      });
+      const result = await parseSetup('objects:\n  - a: 1\n  - a: 1\narrays:\n  - [1, 2]\n  - [1, 2]');
+      assert.deepStrictEqual(result.map(getDiagnosticMessage), ['Array has duplicate items.', 'Array has duplicate items.']);
     });
   });
 
@@ -2788,6 +2824,32 @@ option: local
     });
   });
 
+  describe('uniqueItems', () => {
+    const uniqueItemsSchema: JSONSchema = {
+      type: 'object',
+      properties: { a: { type: 'array', uniqueItems: true } },
+    };
+
+    it('reports objects with the same properties in a different order as duplicates', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, uniqueItemsSchema);
+      const result = await parseSetup('a: [{x: 1, y: 2}, {y: 2, x: 1}]');
+      expect(result).to.have.length(1);
+      expect(result[0].message).to.equal('Array has duplicate items.');
+    });
+
+    it('accepts items that differ only in type', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, uniqueItemsSchema);
+      const result = await parseSetup('a: [1, "1"]');
+      expect(result).to.be.empty;
+    });
+
+    it('does not report a single NaN item as a duplicate of itself', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, uniqueItemsSchema);
+      const result = await parseSetup('a: [.nan]');
+      expect(result).to.be.empty;
+    });
+  });
+
   describe('Schema meta-validation', () => {
     it('should handle not valid schema object', async () => {
       const schema = 'Foo';
@@ -2803,6 +2865,50 @@ option: local
     });
 
     const content = '6';
+
+    for (const draft of ['draft-04', 'draft-07']) {
+      it(`${draft}: rejects enum entries with identical object values`, async () => {
+        schemaProvider.addSchema(SCHEMA_ID, {
+          $schema: `http://json-schema.org/${draft}/schema#`,
+          enum: [
+            { name: 'x', enabled: true },
+            { enabled: true, name: 'x' },
+          ],
+        });
+        const result = await parseSetup(content);
+        expect(result).to.have.length(1);
+        expect(result[0].message).to.include('/enum : Array has duplicate items.');
+      });
+    }
+
+    it('treats a "<<" property name as a plain property, not a YAML merge key', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, {
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        properties: { '<<': { type: 'string' } },
+      });
+      const result = await parseSetup(content);
+      expect(result).to.be.empty;
+    });
+
+    it('does not assert format keywords from the meta-schema', async () => {
+      // "" is a valid uri-reference, but the format check would reject it.
+      schemaProvider.addSchema(SCHEMA_ID, {
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        $id: '',
+      });
+      const result = await parseSetup(content);
+      expect(result).to.be.empty;
+    });
+
+    it('2020-12: reports an error repeated by each vocabulary only once', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, {
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        items: [{}],
+      } as unknown as JSONSchema);
+      const result = await parseSetup(content);
+      expect(result).to.have.length(1);
+      expect((result[0].message as string).split('/items : ')).to.have.length(2);
+    });
 
     it('draft-04: exclusiveMinimum must be boolean', async () => {
       const schema = {
@@ -3053,6 +3159,43 @@ option: local
     schemaProvider.addSchemaWithUri(SCHEMA_ID, secondaryUri, secondarySchema);
 
     const content = `# yaml-language-server: $schema=${primaryUri}\nmode: stage`;
+    const result = await parseSetup(content);
+    expect(result).to.have.length(1);
+    expect(result[0].message).to.include('Value is not accepted. Valid values');
+  });
+
+  it('resolves explicit remote $ref instead of same-named local sibling when local schema has no matching $id', async () => {
+    const editorUri = 'file:///workspace/values.editor.schema.json';
+    const localValuesUri = 'file:///workspace/values.schema.json';
+    const remoteUri = 'https://example.com/charts/flux-operator/values.schema.json';
+
+    const editorSchema: JSONSchema = {
+      $schema: 'https://json-schema.org/draft-07/schema#',
+      type: 'object',
+      properties: {
+        fluxOperator: { $ref: remoteUri },
+      },
+    };
+    const localValuesSchema: JSONSchema = {
+      type: 'object',
+      properties: {
+        name: { type: 'integer' },
+      },
+      additionalProperties: false,
+    };
+    const remoteSchema: JSONSchema = {
+      type: 'object',
+      properties: {
+        logLevel: { type: 'string', enum: ['debug', 'info', 'error'] },
+      },
+      additionalProperties: false,
+    };
+
+    schemaProvider.addSchemaWithUri(SCHEMA_ID, editorUri, editorSchema);
+    schemaProvider.addSchemaWithUri(SCHEMA_ID, localValuesUri, localValuesSchema);
+    schemaProvider.addSchemaWithUri(SCHEMA_ID, remoteUri, remoteSchema);
+
+    const content = `# yaml-language-server: $schema=${editorUri}\nfluxOperator:\n  logLevel: verbose`;
     const result = await parseSetup(content);
     expect(result).to.have.length(1);
     expect(result[0].message).to.include('Value is not accepted. Valid values');

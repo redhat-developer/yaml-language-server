@@ -32,9 +32,6 @@
   },
   "dependencies": {
     "@vscode/l10n": "^0.0.18",
-    "ajv": "^8.17.1",
-    "ajv-draft-04": "^1.0.0",
-    "ajv-i18n": "^4.2.0",
     "jsonc-parser": "^3.3.1",
     "picomatch": "^4.0.4",
     "prettier": "^3.8.1",
@@ -70,6 +67,7 @@
     "prettier-fix": "npm run prettier --write .",
     "build": "npm run clean && npm run lint && npm run compile",
     "check-dependencies": "node ./scripts/check-dependencies.js",
+    "fetch-json-schema-test-suite": "node ./scripts/fetch-json-schema-test-suite.js",
     "pull-remote": "git pull https://github.com/redhat-developer/yaml-language-server.git main"
   },
   "c8": {

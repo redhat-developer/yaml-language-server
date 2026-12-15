@@ -125,7 +125,6 @@ export class SettingsState {
   yamlVersion: YamlVersion = '1.2';
   useSchemaSelectionRequests = false;
   hasWsChangeWatchedFileDynamicRegistration = false;
-  locale = 'en';
 }
 
 export class TextDocumentTestManager extends TextDocuments<TextDocument> {

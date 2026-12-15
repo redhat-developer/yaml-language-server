@@ -155,8 +155,11 @@ export interface SchemaConfiguration {
   schema?: JSONSchema;
 }
 
+export type QuoteStyle = 'avoidEscapes' | 'consistent' | 'preserve';
+
 export interface CustomFormatterOptions {
   singleQuote?: boolean;
+  quoteStyle?: QuoteStyle;
   bracketSpacing?: boolean;
   trailingComma?: boolean;
   proseWrap?: string;

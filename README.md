@@ -40,7 +40,8 @@ The server supports the following settings supplied by LSP clients:
 - `yaml.yamlVersion`: Set default YAML spec version (`1.2` or `1.1`). Defaults to `1.2`.
 - `yaml.maxItemsComputed`: The maximum number of document symbols and folding regions computed (limited for performance reasons). Defaults to `5000`.
 - `yaml.format.enable`: Enable/disable the default YAML formatter. Defaults to `true`.
-- `yaml.format.singleQuote`: Use single quotes instead of double quotes. Defaults to `false`.
+- `yaml.format.singleQuote`: Prefer single quotes over double quotes. How strictly this is applied is controlled by `yaml.format.quoteStyle`. Defaults to `false`.
+- `yaml.format.quoteStyle`: Quote style for quoted strings. `avoidEscapes`: use the preferred quote unless the other quote avoids escaping (e.g. `"say \"hi\""` becomes `'say "hi"'`), `consistent`: always use the preferred quote, `preserve`: keep each string's existing quotes. Defaults to `avoidEscapes`.
 - `yaml.format.bracketSpacing`: Print spaces between brackets in objects. Defaults to `true`.
 - `yaml.format.proseWrap`: Control prose wrapping behavior. `always`: wrap prose if it exceeds the print width, `never`: never wrap the prose, `preserve`: wrap prose as-is. Defaults to `preserve`.
 - `yaml.format.printWidth`: Specify the line length that the printer will wrap on. Defaults to `80`.
@@ -629,6 +630,14 @@ npm test
 ```
 
 This command compiles the TypeScript files before running the tests.
+
+The validator is also checked against the [JSON Schema Test Suite](https://github.com/json-schema-org/JSON-Schema-Test-Suite). Those tests are skipped until the suite is fetched (CI does this):
+
+```sh
+npm run fetch-json-schema-test-suite
+```
+
+Tests the validator is known to fail are listed in `test/fixtures/jsonSchemaTestSuite.knownFailures.json`. After fixing a validator bug, or after moving the suite to a newer commit in `scripts/fetch-json-schema-test-suite.js`, refresh that list with `UPDATE_KNOWN_FAILURES=1 npm test`.
 
 ### CI
 
