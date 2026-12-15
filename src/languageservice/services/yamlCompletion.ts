@@ -18,7 +18,7 @@ import {
   TextEdit,
 } from 'vscode-languageserver-types';
 import type { Node, YAMLMap, YAMLSeq, Pair } from 'yaml';
-import { isPair, isScalar, isMap, isSeq, isNode } from 'yaml';
+import { isPair, isScalar, isMap, isSeq, isNode, stringify } from 'yaml';
 import { parseCustomTag } from '../utils/customTags.js';
 import type { Telemetry } from '../telemetry.js';
 import type { SingleYAMLDocument, YamlDocuments } from '../parser/yaml-documents.js';
@@ -57,6 +57,7 @@ interface CompletionItem extends CompletionItemBase {
 }
 interface CompletionsCollector {
   add(suggestion: CompletionItem, oneOfSchema?: boolean): void;
+  addValue(value: unknown, suggestion: CompletionItem): void;
   error(message: string): void;
   log(message: string): void;
   getNumberOfProposals(): number;
@@ -143,10 +144,31 @@ export class YamlCompletion {
     let lineContent = textBuffer.getLineContent(position.line);
     const lineAfterPosition = lineContent.substring(position.character);
     const areOnlySpacesAfterPosition = /^[ ]+\n?$/.test(lineAfterPosition);
+    let quotedValue: { quote: string; range: Range } | undefined;
+    if (isScalar(node) && (node.type === 'QUOTE_SINGLE' || node.type === 'QUOTE_DOUBLE') && node.range[0] < offset) {
+      const [start, end] = node.range;
+      const quote = text[start];
+      const parent = currentDoc.getParent(node);
+      const lineStart = offset - position.character;
+      const lineEnd = lineStart + lineContent.replace(/[\r\n]+$/, '').length;
+      const hasClosingQuote =
+        quote === text[end - 1] && /^(?:'(?:[^']|'')*'|"(?:[^"\\]|\\[\s\S])*")$/.test(text.slice(start, end));
+      const editEnd = hasClosingQuote ? end : Math.min(end, lineEnd);
+      if (
+        ((isPair(parent) && parent.value === node) || isSeq(parent)) &&
+        start >= lineStart &&
+        editEnd <= lineEnd &&
+        offset <= (hasClosingQuote ? editEnd - 1 : editEnd)
+      ) {
+        quotedValue = { quote, range: Range.create(document.positionAt(start), document.positionAt(editEnd)) };
+      }
+    }
 
     this.arrayPrefixIndentation = '';
     let overwriteRange: Range = null;
-    if (areOnlySpacesAfterPosition) {
+    if (quotedValue) {
+      overwriteRange = quotedValue.range;
+    } else if (areOnlySpacesAfterPosition) {
       overwriteRange = Range.create(position, Position.create(position.line, lineContent.length));
       const isOnlyWhitespace = lineContent.trim().length === 0;
       const isOnlyDash = lineContent.match(/^\s*(-)\s*$/);
@@ -240,6 +262,10 @@ export class YamlCompletion {
             label = shortendedLabel;
           }
         }
+        if (quotedValue) {
+          // The editor filters starting at the opening quote of the replacement range.
+          completionItem.filterText = quotedValue.quote + (completionItem.filterText ?? label);
+        }
 
         if (completionItem.label.toLowerCase() === 'regular expression') {
           const docObject = completionItem.documentation as MarkupContent;
@@ -248,7 +274,7 @@ export class YamlCompletion {
             splitValues.length > 0 ? `${this.getQuote()}\\${JSON.parse(splitValues[1])}${this.getQuote()}` : completionItem.label;
           completionItem.insertText = label;
           completionItem.textEdit = TextEdit.replace(overwriteRange, label);
-        } else {
+        } else if (!completionItem.textEdit) {
           const mdText = completionItem.insertText.replace(/\${[0-9]+[:|](.*)}/g, (s, arg) => arg).replace(/\$([0-9]+)/g, '');
           // handle single special characters that need escaping: ', ", \
           const singleCharMatch = mdText.match(/^([^:"]+):\s*(['\\"\\])$/);
@@ -300,6 +326,26 @@ export class YamlCompletion {
         if (existing && !existing.detail && completionItem.detail) {
           existing.detail = completionItem.detail;
         }
+      },
+      addValue: (value, completionItem) => {
+        if (quotedValue) {
+          if (typeof value !== 'string') {
+            return;
+          }
+          const { quote, range } = quotedValue;
+          const scalar = stringify(value, {
+            defaultStringType: quote === "'" ? 'QUOTE_SINGLE' : 'QUOTE_DOUBLE',
+            doubleQuotedAsJSON: true,
+            lineWidth: 0,
+          }).trimEnd();
+          const label = scalar.includes('\n') ? JSON.stringify(value) : scalar;
+          completionItem.label = label;
+          completionItem.filterText = label.slice(1, -1);
+          completionItem.insertText = label;
+          completionItem.insertTextFormat = InsertTextFormat.PlainText;
+          completionItem.textEdit = TextEdit.replace(range, label);
+        }
+        collector.add(completionItem);
       },
       error: (message: string) => {
         this.telemetry?.sendError('yaml.completion.error', message);
@@ -1437,7 +1483,7 @@ export class YamlCompletion {
       } else {
         label = this.getLabelForValue(value);
       }
-      collector.add({
+      collector.addValue(value, {
         kind: this.getSuggestionKind(type),
         label,
         insertText: this.getInsertTextForValue(value, separatorAfter, type),
@@ -1454,7 +1500,7 @@ export class YamlCompletion {
           value = [value];
           type = 'array';
         }
-        collector.add({
+        collector.addValue(value, {
           kind: this.getSuggestionKind(type),
           label: this.getLabelForValue(value),
           insertText: this.getInsertTextForValue(value, separatorAfter, type),
@@ -1481,7 +1527,7 @@ export class YamlCompletion {
   ): void {
     if (isDefined(schema.const)) {
       if (!ignoreScalars || typeof schema.const === 'object') {
-        collector.add({
+        collector.addValue(schema.const, {
           kind: this.getSuggestionKind(schema.type),
           label: this.getLabelForValue(schema.const),
           insertText: this.getInsertTextForValue(schema.const, separatorAfter, schema.type),
@@ -1502,7 +1548,7 @@ export class YamlCompletion {
         } else if (schema.enumDescriptions && i < schema.enumDescriptions.length) {
           documentation = schema.enumDescriptions[i];
         }
-        collector.add({
+        collector.addValue(enm, {
           kind: this.getSuggestionKind(schema.type),
           label: this.getLabelForValue(enm),
           insertText: this.getInsertTextForValue(enm, separatorAfter, schema.type),
@@ -1616,7 +1662,7 @@ export class YamlCompletion {
   }
 
   private addBooleanValueCompletion(value: boolean, separatorAfter: string, collector: CompletionsCollector): void {
-    collector.add({
+    collector.addValue(value, {
       kind: this.getSuggestionKind('boolean'),
       label: value ? 'true' : 'false',
       insertText: this.getInsertTextForValue(value, separatorAfter, 'boolean'),
@@ -1626,7 +1672,7 @@ export class YamlCompletion {
   }
 
   private addNullValueCompletion(separatorAfter: string, collector: CompletionsCollector): void {
-    collector.add({
+    collector.addValue(null, {
       kind: this.getSuggestionKind('null'),
       label: 'null',
       insertText: 'null' + separatorAfter,
