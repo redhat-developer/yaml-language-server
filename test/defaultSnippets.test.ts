@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { describe, it, before } from 'node:test';
-import { setupSchemaIDTextDocument, setupLanguageService, caretPosition } from './utils/testHelper.js';
+import { setupSchemaIDTextDocument, setupLanguageService, caretPosition, withoutRegionCompletions } from './utils/testHelper.js';
 import assert from 'assert';
 import { ServiceSetup } from './utils/serviceSetup.js';
 import type { LanguageHandlers } from '../src/languageserver/handlers/languageHandlers.js';
@@ -49,10 +49,12 @@ describe('Default Snippet Tests', () => {
       const testTextDocument = setupSchemaIDTextDocument(content);
       yamlSettings.documents = new TextDocumentTestManager();
       (yamlSettings.documents as TextDocumentTestManager).set(testTextDocument);
-      return languageHandler.completionHandler({
-        position: testTextDocument.positionAt(position),
-        textDocument: testTextDocument,
-      });
+      return languageHandler
+        .completionHandler({
+          position: testTextDocument.positionAt(position),
+          textDocument: testTextDocument,
+        })
+        .then(withoutRegionCompletions);
     }
 
     it('Snippet in array schema should autocomplete with -', async () => {

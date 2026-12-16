@@ -6,13 +6,20 @@
 import { describe, it, before, beforeEach, afterEach } from 'node:test';
 
 import type { TestCustomSchemaProvider } from './utils/testHelper.js';
-import { caretPosition, SCHEMA_ID, setupLanguageService, setupSchemaIDTextDocument, toFsPath } from './utils/testHelper.js';
+import {
+  caretPosition,
+  SCHEMA_ID,
+  setupLanguageService,
+  setupSchemaIDTextDocument,
+  toFsPath,
+  withoutRegionCompletions,
+} from './utils/testHelper.js';
 import assert from 'assert';
 import * as path from 'path';
 import { createExpectedCompletion } from './utils/verifyError.js';
 import { ServiceSetup } from './utils/serviceSetup.js';
 import type { CompletionList, MarkupContent } from 'vscode-languageserver-types';
-import { CompletionItemKind, InsertTextFormat, MarkupKind, Position } from 'vscode-languageserver-types';
+import { CompletionItemKind, InsertTextFormat, MarkupKind, Position, Range, TextEdit } from 'vscode-languageserver-types';
 import { expect } from 'chai';
 import type { SettingsState } from '../src/yamlSettings.js';
 import { TextDocumentTestManager } from '../src/yamlSettings.js';
@@ -65,10 +72,12 @@ describe('Auto Completion Tests', () => {
     const testTextDocument = setupSchemaIDTextDocument(content);
     yamlSettings.documents = new TextDocumentTestManager();
     (yamlSettings.documents as TextDocumentTestManager).set(testTextDocument);
-    return languageHandler.completionHandler({
-      position: testTextDocument.positionAt(position),
-      textDocument: testTextDocument,
-    });
+    return languageHandler
+      .completionHandler({
+        position: testTextDocument.positionAt(position),
+        textDocument: testTextDocument,
+      })
+      .then(withoutRegionCompletions);
   }
 
   afterEach(() => {
@@ -1865,10 +1874,12 @@ describe('Auto Completion Tests', () => {
       const testTextDocument = setupSchemaIDTextDocument('', path.join(import.meta.dirname, 'test.yaml'));
       yamlSettings.documents = new TextDocumentTestManager();
       (yamlSettings.documents as TextDocumentTestManager).set(testTextDocument);
-      const result = await languageHandler.completionHandler({
-        position: testTextDocument.positionAt(0),
-        textDocument: testTextDocument,
-      });
+      const result = withoutRegionCompletions(
+        await languageHandler.completionHandler({
+          position: testTextDocument.positionAt(0),
+          textDocument: testTextDocument,
+        })
+      );
       assert.strictEqual(result.items.length, 1, `Expecting 1 item in completion but found ${result.items.length}`);
       assert.strictEqual(result.items[0].label, inlineSchemaLabel);
     });
@@ -1886,10 +1897,12 @@ describe('Auto Completion Tests', () => {
       });
       yamlSettings.documents = new TextDocumentTestManager();
       (yamlSettings.documents as TextDocumentTestManager).set(testTextDocument);
-      const result = await languageHandler.completionHandler({
-        position: testTextDocument.positionAt(0),
-        textDocument: testTextDocument,
-      });
+      const result = withoutRegionCompletions(
+        await languageHandler.completionHandler({
+          position: testTextDocument.positionAt(0),
+          textDocument: testTextDocument,
+        })
+      );
       assert.strictEqual(result.items.length, 1, `Expecting 1 item in completion but found ${result.items.length}`);
       assert.notStrictEqual(result.items[0].label, inlineSchemaLabel);
     });
@@ -3205,6 +3218,150 @@ describe('Auto Completion Tests', () => {
       languageService.configure({ completion: true });
       const content = '';
       await parseSetup(content, 0);
+    });
+  });
+
+  describe('Region snippets', () => {
+    async function getRegionItems(content: string): Promise<CompletionList['items']> {
+      const position = content.indexOf('^');
+      const testTextDocument = setupSchemaIDTextDocument(content.replace('^', ''));
+      yamlSettings.documents = new TextDocumentTestManager();
+      (yamlSettings.documents as TextDocumentTestManager).set(testTextDocument);
+      const result = await languageHandler.completionHandler({
+        position: testTextDocument.positionAt(position),
+        textDocument: testTextDocument,
+      });
+      return result.items.filter((item) => item.label === '#region' || item.label === '#endregion');
+    }
+
+    async function getRegionLabels(content: string): Promise<string[]> {
+      return (await getRegionItems(content)).map((item) => item.label);
+    }
+
+    it('should suggest on an empty line', async () => {
+      assert.deepEqual(await getRegionLabels('tasks:\n  - build\n  ^\n'), ['#region']);
+    });
+
+    it('should suggest when typing a comment', async () => {
+      assert.deepEqual(await getRegionLabels('tasks:\n  - build\n  #reg^\n'), ['#region']);
+    });
+
+    it('should suggest with a schema', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+        },
+      });
+      assert.deepEqual(await getRegionLabels('^'), ['#region']);
+    });
+
+    it('should suggest without a schema', async () => {
+      assert.deepEqual(await getRegionLabels('^'), ['#region']);
+    });
+
+    it('should not suggest on a line with a key being typed', async () => {
+      assert.deepEqual(await getRegionLabels('na^'), []);
+    });
+
+    it('should not suggest in a comment after a value', async () => {
+      assert.deepEqual(await getRegionLabels('name: value #^'), []);
+    });
+
+    it('should not suggest when typing a comment inside a block scalar', async () => {
+      assert.deepEqual(await getRegionLabels('script: |\n  #^'), []);
+    });
+
+    it('should not suggest on an empty line inside a block scalar', async () => {
+      assert.deepEqual(await getRegionLabels('script: |\n  foo\n^\n  bar\n'), []);
+    });
+
+    it('should not suggest inside a multi-line quoted scalar', async () => {
+      assert.deepEqual(await getRegionLabels('name: "foo\n  #^\n  bar"\n'), []);
+    });
+
+    it('should replace the typed comment', async () => {
+      const items = await getRegionItems('tasks:\n  #reg^\n');
+      assert.deepEqual(items[0].textEdit, TextEdit.replace(Range.create(1, 2, 1, 6), '#region ${1:RegionName}'));
+    });
+
+    it('should insert at the cursor on an empty line', async () => {
+      const items = await getRegionItems('tasks:\n  ^\n');
+      assert.deepEqual(items[0].textEdit, TextEdit.replace(Range.create(1, 2, 1, 2), '#region ${1:RegionName}'));
+    });
+
+    it('should select RegionName as a placeholder', async () => {
+      const [item] = await getRegionItems('^');
+      assert.equal(item.insertTextFormat, InsertTextFormat.Snippet);
+      assert.equal(item.textEdit.newText, '#region ${1:RegionName}');
+    });
+
+    it('should sort below schema keys', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, {
+        type: 'object',
+        properties: {
+          zzz: { type: 'string' },
+          '~key': { type: 'string' },
+        },
+      });
+      const content = '#region a\n';
+      const testTextDocument = setupSchemaIDTextDocument(content);
+      yamlSettings.documents = new TextDocumentTestManager();
+      (yamlSettings.documents as TextDocumentTestManager).set(testTextDocument);
+      const result = await languageHandler.completionHandler({
+        position: Position.create(1, 0),
+        textDocument: testTextDocument,
+      });
+      const sorted = result.items
+        .map((item) => ({ label: item.label, sortText: item.sortText || item.label }))
+        .sort((x, y) => (x.sortText < y.sortText ? -1 : 1))
+        .map((item) => item.label);
+      assert.deepEqual(sorted.slice(-2), ['#region', '#endregion']);
+      assert.ok(sorted.includes('zzz') && sorted.includes('~key'));
+    });
+
+    it('should suggest #endregion after an unclosed #region', async () => {
+      assert.deepEqual(await getRegionLabels('#region a\nfoo: bar\n^'), ['#region', '#endregion']);
+    });
+
+    it('should replace the typed comment with #endregion', async () => {
+      const items = await getRegionItems('#region a\nfoo: bar\n#end^');
+      assert.deepEqual(items[1].textEdit, TextEdit.replace(Range.create(2, 0, 2, 4), '#endregion'));
+    });
+
+    it('should not suggest #endregion without a #region above', async () => {
+      assert.deepEqual(await getRegionLabels('foo: bar\n^\n#region a\n'), ['#region']);
+    });
+
+    it('should not suggest #endregion when the #region above is closed', async () => {
+      assert.deepEqual(await getRegionLabels('#region a\nfoo: bar\n#endregion\n^'), ['#region']);
+    });
+
+    it('should not suggest #endregion when the #region above is closed below', async () => {
+      assert.deepEqual(await getRegionLabels('#region a\n^\n#endregion\n'), ['#region']);
+    });
+
+    it('should suggest #endregion for a nested region inside a closed one', async () => {
+      assert.deepEqual(await getRegionLabels('#region a\n#region b\n^\n#endregion\n'), ['#region', '#endregion']);
+    });
+
+    it('should ignore a #region inside a block scalar', async () => {
+      assert.deepEqual(await getRegionLabels('script: |\n  #region a\nfoo: bar\n^'), ['#region']);
+    });
+
+    it('should suggest #endregion for a #region in a previous document', async () => {
+      assert.deepEqual(await getRegionLabels('#region a\nfoo: bar\n---\nbaz: qux\n^'), ['#region', '#endregion']);
+    });
+
+    it('should handle CRLF line endings', async () => {
+      const items = await getRegionItems('#region a\r\nfoo: bar\r\n#end^\r\nbaz: qux\r\n');
+      assert.deepEqual(
+        items.map((item) => item.textEdit),
+        [
+          TextEdit.replace(Range.create(2, 0, 2, 4), '#region ${1:RegionName}'),
+          TextEdit.replace(Range.create(2, 0, 2, 4), '#endregion'),
+        ]
+      );
     });
   });
 });

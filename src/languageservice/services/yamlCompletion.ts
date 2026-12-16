@@ -40,6 +40,7 @@ import { getSchemaTypeName, isAnyOfAllOfOneOfType, isPrimitiveType } from '../ut
 import type { YamlNode } from '../jsonLanguageTypes.js';
 import type { SettingsState } from '../../yamlSettings.js';
 import { toYamlStringScalar } from '../utils/yamlScalar.js';
+import { scanRegionMarkers } from './yamlFolding.js';
 import * as l10n from '@vscode/l10n';
 
 const parentCompletionKind = CompletionItemKind.Class;
@@ -132,6 +133,7 @@ export class YamlCompletion {
 
     let currentDoc = matchOffsetToDocument(offset, doc);
     if (currentDoc === null) {
+      this.addRegionCompletions(document, position, result);
       return Promise.resolve(result);
     }
 
@@ -420,6 +422,7 @@ export class YamlCompletion {
       }
 
       if (!schema || schema.errors.length) {
+        this.addRegionCompletions(document, position, result);
         return result;
       }
 
@@ -638,8 +641,63 @@ export class YamlCompletion {
     if (uniqueItems?.length > 0) {
       result.items = uniqueItems;
     }
+    this.addRegionCompletions(document, position, result);
 
     return result;
+  }
+
+  private addRegionCompletions(document: TextDocument, position: Position, result: CompletionList): void {
+    const text = document.getText();
+    const offset = document.offsetAt(position);
+    const lineStart = document.offsetAt(Position.create(position.line, 0));
+    const line = text.slice(lineStart).split(/\r|\n/, 1)[0];
+    const match = /^([ \t]*)(?:(#[ \t]*)\w*)?[ \t]*$/.exec(line);
+    if (!match || (match[2] && position.character <= match[1].length)) {
+      return;
+    }
+    if (scanRegionMarkers(text).scalars.some(({ start, end }) => start < offset && offset < end)) {
+      return;
+    }
+    // check that a marker inserted here would be recognized by folding
+    const start = match[2] ? lineStart + match[1].length : offset;
+    const lineEnd = lineStart + line.length;
+    const { markers } = scanRegionMarkers(text.slice(0, start) + '#region' + text.slice(lineEnd));
+    if (!markers.some((marker) => marker.offset === start)) {
+      return;
+    }
+
+    const range = Range.create(document.positionAt(start), document.positionAt(lineEnd));
+    const prefix = match[2] || '#';
+    result.items.push({
+      kind: CompletionItemKind.Snippet,
+      label: '#region',
+      filterText: prefix + 'region',
+      sortText: '\uffff#region',
+      insertTextFormat: InsertTextFormat.Snippet,
+      textEdit: TextEdit.replace(range, '#region ${1:RegionName}'),
+    });
+
+    const open: number[] = [];
+    for (const marker of markers) {
+      if (marker.offset === start) {
+        continue;
+      }
+      if (marker.end) {
+        open.pop();
+      } else {
+        open.push(marker.offset);
+      }
+    }
+    if (open.some((markerOffset) => markerOffset < start)) {
+      result.items.push({
+        kind: CompletionItemKind.Snippet,
+        label: '#endregion',
+        filterText: prefix + 'endregion',
+        sortText: '\uffff#region1',
+        insertTextFormat: InsertTextFormat.PlainText,
+        textEdit: TextEdit.replace(range, '#endregion'),
+      });
+    }
   }
 
   updateCompletionText(completionItem: CompletionItem, text: string): void {
