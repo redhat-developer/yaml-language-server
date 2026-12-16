@@ -9,6 +9,8 @@ import type { ASTNode } from '../jsonLanguageTypes.js';
 import { yamlDocumentsCache } from '../parser/yaml-documents.js';
 import type { TextDocument } from 'vscode-languageserver-textdocument';
 
+const regionMarker = /#[ \t]*(end)?region\b/;
+
 export function getFoldingRanges(document: TextDocument, context: FoldingRangesContext): FoldingRange[] | undefined {
   if (!document) {
     return;
@@ -63,42 +65,55 @@ export function getFoldingRanges(document: TextDocument, context: FoldingRangesC
 
 function getRegionFoldingRanges(document: TextDocument): FoldingRange[] {
   const text = document.getText();
-  const marker = /#[ \t]*(end)?region\b/;
-  if (!marker.test(text)) {
+  if (!regionMarker.test(text)) {
     return [];
   }
 
   const starts: number[] = [];
   const regions: FoldingRange[] = [];
+  for (const { offset, end } of scanRegionMarkers(text).markers) {
+    const { line } = document.positionAt(offset);
+    if (end) {
+      const start = starts.pop();
+      if (start !== undefined) {
+        regions.push(FoldingRange.create(start, line, undefined, undefined, FoldingRangeKind.Region));
+      }
+    } else {
+      starts.push(line);
+    }
+  }
+  return regions.sort((a, b) => a.startLine - b.startLine);
+}
+
+export function scanRegionMarkers(text: string): {
+  markers: { offset: number; end: boolean }[];
+  scalars: { start: number; end: number }[];
+} {
+  const markers: { offset: number; end: boolean }[] = [];
+  const scalars: { start: number; end: number }[] = [];
   let offset = 0;
   let scalar = false;
   for (const token of new Lexer().lex(text)) {
     if (scalar) {
       scalar = false;
+      scalars.push({ start: offset, end: offset + token.trimEnd().length });
     } else if (token === CST.SCALAR) {
       scalar = true;
       continue;
     } else if (token === CST.DOCUMENT || token === CST.FLOW_END) {
       continue;
     } else if (token.startsWith('#')) {
-      const match = marker.exec(token);
+      const match = regionMarker.exec(token);
       if (match?.index === 0) {
-        const { line, character } = document.positionAt(offset);
-        if (!text.slice(offset - character, offset).trim()) {
-          if (match[1]) {
-            const start = starts.pop();
-            if (start !== undefined) {
-              regions.push(FoldingRange.create(start, line, undefined, undefined, FoldingRangeKind.Region));
-            }
-          } else {
-            starts.push(line);
-          }
+        const lineStart = Math.max(text.lastIndexOf('\n', offset - 1), text.lastIndexOf('\r', offset - 1)) + 1;
+        if (!text.slice(lineStart, offset).trim()) {
+          markers.push({ offset, end: !!match[1] });
         }
       }
     }
     offset += token.length;
   }
-  return regions.sort((a, b) => a.startLine - b.startLine);
+  return { markers, scalars };
 }
 
 function conflictsWithRegion({ startLine, endLine }: FoldingRange, region: FoldingRange): boolean {

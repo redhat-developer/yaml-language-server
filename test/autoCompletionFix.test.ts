@@ -14,7 +14,13 @@ import type { SettingsState } from '../src/yamlSettings.js';
 import { TextDocumentTestManager } from '../src/yamlSettings.js';
 import { ServiceSetup } from './utils/serviceSetup.js';
 import type { TestCustomSchemaProvider } from './utils/testHelper.js';
-import { caretPosition, SCHEMA_ID, setupLanguageService, setupSchemaIDTextDocument } from './utils/testHelper.js';
+import {
+  caretPosition,
+  SCHEMA_ID,
+  setupLanguageService,
+  setupSchemaIDTextDocument,
+  withoutRegionCompletions,
+} from './utils/testHelper.js';
 import { expect } from 'chai';
 import { createExpectedCompletion } from './utils/verifyError.js';
 import type { JSONSchema } from './../src/languageservice/jsonSchema.js';
@@ -56,10 +62,12 @@ describe('Auto Completion Fix Tests', () => {
     const testTextDocument = setupSchemaIDTextDocument(content);
     yamlSettings.documents = new TextDocumentTestManager();
     (yamlSettings.documents as TextDocumentTestManager).set(testTextDocument);
-    return languageHandler.completionHandler({
-      position: Position.create(line, character),
-      textDocument: testTextDocument,
-    });
+    return languageHandler
+      .completionHandler({
+        position: Position.create(line, character),
+        textDocument: testTextDocument,
+      })
+      .then(withoutRegionCompletions);
   }
 
   /**
@@ -75,10 +83,12 @@ describe('Auto Completion Fix Tests', () => {
     const testTextDocument = setupSchemaIDTextDocument(content2);
     yamlSettings.documents = new TextDocumentTestManager();
     (yamlSettings.documents as TextDocumentTestManager).set(testTextDocument);
-    return languageHandler.completionHandler({
-      position: testTextDocument.positionAt(position),
-      textDocument: testTextDocument,
-    });
+    return languageHandler
+      .completionHandler({
+        position: testTextDocument.positionAt(position),
+        textDocument: testTextDocument,
+      })
+      .then(withoutRegionCompletions);
   }
 
   afterEach(() => {

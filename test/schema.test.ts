@@ -10,7 +10,14 @@ import { EMPTY_SCHEMA_URL, DEFAULT_KUBERNETES_SCHEMA_VERSION } from '../src/lang
 import { expect } from 'chai';
 import { ServiceSetup } from './utils/serviceSetup.js';
 import type { TestCustomSchemaProvider } from './utils/testHelper.js';
-import { SCHEMA_ID, setupLanguageService, setupSchemaIDTextDocument, setupTextDocument, TEST_URI } from './utils/testHelper.js';
+import {
+  SCHEMA_ID,
+  setupLanguageService,
+  setupSchemaIDTextDocument,
+  setupTextDocument,
+  TEST_URI,
+  withoutRegionCompletions,
+} from './utils/testHelper.js';
 import type { LanguageService } from '../src/index.js';
 import { SchemaPriority } from '../src/index.js';
 import type { ValidationHandler } from '../src/languageserver/handlers/validationHandlers.js';
@@ -893,7 +900,7 @@ address:
           });
         languageService.configure(languageSettingsSetup.languageSettings);
         const document = setupTextDocument('');
-        const result = await languageService.doComplete(document, Position.create(0, 0), false);
+        const result = withoutRegionCompletions(await languageService.doComplete(document, Position.create(0, 0), false));
         assert.strictEqual(result.items.length, 1);
         assert.strictEqual(result.items[0].label, 'settings');
       });
@@ -930,7 +937,7 @@ address:
       const testTextDocument = setupTextDocument(
         `# yaml-language-server: $schema=${modelineSchemaUri}\n$schema: ${dollarSchemaUri}\n\n`
       );
-      const result = await languageService.doComplete(testTextDocument, Position.create(1, 0), false);
+      const result = withoutRegionCompletions(await languageService.doComplete(testTextDocument, Position.create(1, 0), false));
       assert.strictEqual(result.items.length, 1);
       assert.strictEqual(result.items[0].label, 'modeline');
     });
@@ -958,7 +965,7 @@ address:
       languageService.configure(languageSettingsSetup.languageSettings);
       languageService.registerCustomSchemaProvider((uri: string) => Promise.resolve(uri));
       const testTextDocument = setupTextDocument(`$schema: ${dollarSchemaUri}\n\n`);
-      const result = await languageService.doComplete(testTextDocument, Position.create(1, 0), false);
+      const result = withoutRegionCompletions(await languageService.doComplete(testTextDocument, Position.create(1, 0), false));
       assert.strictEqual(result.items.length, 1);
       assert.strictEqual(result.items[0].label, 'dollar-schema');
     });
@@ -985,7 +992,7 @@ address:
         });
       languageService.configure(languageSettingsSetup.languageSettings);
       const testTextDocument = setupTextDocument('');
-      const result = await languageService.doComplete(testTextDocument, Position.create(0, 0), false);
+      const result = withoutRegionCompletions(await languageService.doComplete(testTextDocument, Position.create(0, 0), false));
       assert.strictEqual(result.items.length, 1);
       assert.strictEqual(result.items[0].label, 'settings');
     });
@@ -1006,7 +1013,7 @@ address:
         });
       languageService.configure(languageSettingsSetup.languageSettings);
       const testTextDocument = setupTextDocument('');
-      const result = await languageService.doComplete(testTextDocument, Position.create(0, 0), false);
+      const result = withoutRegionCompletions(await languageService.doComplete(testTextDocument, Position.create(0, 0), false));
       assert.strictEqual(result.items.length, 0);
     });
 
@@ -1026,7 +1033,7 @@ address:
         });
       languageService.configure(languageSettingsSetup.languageSettings);
       const testTextDocument = setupTextDocument('');
-      const result = await languageService.doComplete(testTextDocument, Position.create(0, 0), false);
+      const result = withoutRegionCompletions(await languageService.doComplete(testTextDocument, Position.create(0, 0), false));
       assert.strictEqual(result.items.length, 1);
       assert.strictEqual(result.items[0].label, 'association');
     });
@@ -1049,7 +1056,7 @@ address:
 
       languageService.configure(schemaDetectionDisabledSetup.languageSettings);
       const testTextDocument = setupTextDocument('');
-      const result = await languageService.doComplete(testTextDocument, Position.create(0, 0), false);
+      const result = withoutRegionCompletions(await languageService.doComplete(testTextDocument, Position.create(0, 0), false));
 
       assert.strictEqual(result.items.length, 0);
     });
@@ -1072,7 +1079,7 @@ address:
 
       languageService.configure(schemaDetectionDisabledSetup.languageSettings);
       const testTextDocument = setupTextDocument('');
-      const result = await languageService.doComplete(testTextDocument, Position.create(0, 0), false);
+      const result = withoutRegionCompletions(await languageService.doComplete(testTextDocument, Position.create(0, 0), false));
 
       assert.strictEqual(result.items.length, 0);
     });
@@ -1086,7 +1093,7 @@ address:
       });
       languageService.configure(languageSettingsSetup.languageSettings);
       const testTextDocument = setupTextDocument('');
-      const result = await languageService.doComplete(testTextDocument, Position.create(0, 0), false);
+      const result = withoutRegionCompletions(await languageService.doComplete(testTextDocument, Position.create(0, 0), false));
       assert.strictEqual(result.items.length, 1);
       assert.strictEqual(result.items[0].label, 'schemastore');
     });

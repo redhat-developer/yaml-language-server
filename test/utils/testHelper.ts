@@ -19,7 +19,7 @@ import { YAMLServerInit } from '../../src/yamlServerInit.js';
 import { SettingsState } from '../../src/yamlSettings.js';
 import { TestTelemetry } from './testsTypes.js';
 import * as path from 'path';
-import type { Diagnostic } from 'vscode-languageserver-types';
+import type { CompletionList, Diagnostic } from 'vscode-languageserver-types';
 
 export function getDiagnosticMessage(diagnostic: Diagnostic): string {
   return typeof diagnostic.message === 'string' ? diagnostic.message : diagnostic.message.value;
@@ -136,6 +136,11 @@ export function caretPosition(content: string): { position: number; content: str
 
   // console.log(`now: len: ${content.length}, content: "${content}", pos: ${position}, str: "${content.substring(position)}"`);
   return { position, content };
+}
+
+export function withoutRegionCompletions(list: CompletionList): CompletionList {
+  list.items = list.items.filter((item) => item.label !== '#region' && item.label !== '#endregion');
+  return list;
 }
 
 /*
