@@ -67,6 +67,19 @@ describe('YAML Rename', () => {
     expect(updated).to.equal('---\nfoo: &a 1\nbar: *a\n---\nfoo: &c 1\nbar: *c\n');
   });
 
+  it('only renames aliases that refer to the renamed anchor', () => {
+    const { languageService } = setupLanguageService({});
+    const document = setupTextDocument('a: &x 1\nb: *x\nc: &x 2\nd: *x\n');
+
+    const result = languageService.doRename(document, {
+      position: Position.create(0, 4),
+      textDocument: { uri: TEST_URI },
+      newName: 'y',
+    });
+
+    expect(applyEdits(document, result?.changes?.[TEST_URI])).to.equal('a: &y 1\nb: *y\nc: &x 2\nd: *x\n');
+  });
+
   it('returns null for unresolved alias', () => {
     const { languageService } = setupLanguageService({});
     const document = setupTextDocument('*missing\n');

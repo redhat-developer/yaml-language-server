@@ -7,6 +7,7 @@ import type { TextDocument } from 'vscode-languageserver-textdocument';
 import type { Position, WorkspaceEdit } from 'vscode-languageserver-types';
 import { Range, TextEdit } from 'vscode-languageserver-types';
 import { yamlDocumentsCache } from '../parser/yaml-documents.js';
+import { resolveAliases } from '../parser/ast-converter.js';
 import { matchOffsetToDocument } from '../utils/arrUtils.js';
 import { TextBuffer } from '../utils/textBuffer.js';
 import type { Telemetry } from '../telemetry.js';
@@ -64,11 +65,11 @@ export class YamlRename {
 
       edits.push(TextEdit.replace(this.getNameRange(document, anchorToken), newName));
 
-      visit(target.yamlDoc.internalDocument, (key, node) => {
-        if (isAlias(node) && node.srcToken && node.resolve(target.yamlDoc.internalDocument) === target.anchorNode) {
-          edits.push(TextEdit.replace(this.getNameRange(document, node.srcToken as CST.SourceToken), newName));
+      for (const [alias, anchorNode] of resolveAliases(target.yamlDoc.internalDocument)) {
+        if (anchorNode === target.anchorNode && alias.srcToken) {
+          edits.push(TextEdit.replace(this.getNameRange(document, alias.srcToken as CST.SourceToken), newName));
         }
-      });
+      }
 
       return {
         changes: {

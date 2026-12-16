@@ -129,6 +129,23 @@ ee: *g`;
     });
   });
 
+  describe('Anchor and alias resolution in diagnostics', () => {
+    it('reports an anchor whose name is redefined before any alias uses it', async () => {
+      const result = await parseSetup(`a: &x 1
+b: &x 2
+c: *x`);
+      expect(result).to.deep.equal([createUnusedAnchorDiagnostic('Unused anchor "&x"', 0, 3, 0, 5)]);
+    });
+
+    it('does not resolve an alias to an anchor after it', async () => {
+      const result = await parseSetup('a: *x\nb: &x 1');
+      expect(result).to.have.deep.members([
+        createUnusedAnchorDiagnostic('Unresolved alias "*x"', 0, 3, 0, 5),
+        createUnusedAnchorDiagnostic('Unused anchor "&x"', 1, 3, 1, 5),
+      ]);
+    });
+  });
+
   describe('Unresolved alias diagnostics', () => {
     it('should report unresolved alias', async () => {
       const yaml = 'foo: *bar';
