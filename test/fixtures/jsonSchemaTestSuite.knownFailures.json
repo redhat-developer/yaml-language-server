@@ -56,10 +56,7 @@
       "format-uri.json | validation of URIs | an IPv6 address without enclosing brackets is invalid",
       "id-legacy.json | base URI change - change folder in subschema (id) | number is valid",
       "id-legacy.json | $ref prevents a sibling id from changing the base uri | $ref resolves to /definitions/base_foo, data does not validate",
-      "id-legacy.json | $ref prevents a sibling id from changing the base uri | $ref resolves to /definitions/base_foo, data validates",
-      "multipleOf.json | multipleOf very small number | 4e-8 is multiple of 1e-8",
-      "multipleOf.json | small multiple of large integer | any integer is a multiple of 1e-8",
-      "multipleOf.json | multipleOf instance much smaller than the divisor | 1e-20 is not a multiple of 1"
+      "id-legacy.json | $ref prevents a sibling id from changing the base uri | $ref resolves to /definitions/base_foo, data validates"
     ],
     "yaml": [
       "format-date-time.json | validation of date-time strings | an invalid date-time with leap second on a wrong minute, UTC",
@@ -117,10 +114,7 @@
       "format-uri.json | validation of URIs | an IPv6 address without enclosing brackets is invalid",
       "id-legacy.json | base URI change - change folder in subschema (id) | string is invalid",
       "id-legacy.json | $ref prevents a sibling id from changing the base uri | $ref resolves to /definitions/base_foo, data does not validate",
-      "id-legacy.json | $ref prevents a sibling id from changing the base uri | $ref resolves to /definitions/base_foo, data validates",
-      "multipleOf.json | multipleOf very small number | 4e-8 is multiple of 1e-8",
-      "multipleOf.json | small multiple of large integer | any integer is a multiple of 1e-8",
-      "multipleOf.json | multipleOf instance much smaller than the divisor | 1e-20 is not a multiple of 1"
+      "id-legacy.json | $ref prevents a sibling id from changing the base uri | $ref resolves to /definitions/base_foo, data validates"
     ]
   },
   "draft-07": {
@@ -203,10 +197,7 @@
       "format-uri.json | validation of URIs | an IPv6 address without enclosing brackets is invalid",
       "id-legacy.json | base URI change - change folder in subschema | number is valid",
       "id-legacy.json | $ref prevents a sibling $id from changing the base uri | $ref resolves to /definitions/base_foo, data does not validate",
-      "id-legacy.json | $ref prevents a sibling $id from changing the base uri | $ref resolves to /definitions/base_foo, data validates",
-      "multipleOf.json | multipleOf very small number | 4e-8 is multiple of 1e-8",
-      "multipleOf.json | small multiple of large integer | any integer is a multiple of 1e-8",
-      "multipleOf.json | multipleOf instance much smaller than the divisor | 1e-20 is not a multiple of 1"
+      "id-legacy.json | $ref prevents a sibling $id from changing the base uri | $ref resolves to /definitions/base_foo, data validates"
     ],
     "yaml": [
       "format-date-time.json | validation of date-time strings | an invalid date-time with leap second on a wrong minute, UTC",
@@ -287,10 +278,7 @@
       "format-uri.json | validation of URIs | an IPv6 address without enclosing brackets is invalid",
       "id-legacy.json | base URI change - change folder in subschema | string is invalid",
       "id-legacy.json | $ref prevents a sibling $id from changing the base uri | $ref resolves to /definitions/base_foo, data does not validate",
-      "id-legacy.json | $ref prevents a sibling $id from changing the base uri | $ref resolves to /definitions/base_foo, data validates",
-      "multipleOf.json | multipleOf very small number | 4e-8 is multiple of 1e-8",
-      "multipleOf.json | small multiple of large integer | any integer is a multiple of 1e-8",
-      "multipleOf.json | multipleOf instance much smaller than the divisor | 1e-20 is not a multiple of 1"
+      "id-legacy.json | $ref prevents a sibling $id from changing the base uri | $ref resolves to /definitions/base_foo, data validates"
     ]
   },
   "2019-09": {
@@ -373,9 +361,6 @@
       "format-uri.json | validation of URIs | an IPv6 address without enclosing brackets is invalid",
       "id.json | refs with relative uris and defs | valid on both fields",
       "id.json | relative refs with absolute uris and defs | valid on both fields",
-      "multipleOf.json | multipleOf very small number | 4e-8 is multiple of 1e-8",
-      "multipleOf.json | small multiple of large integer | any integer is a multiple of 1e-8",
-      "multipleOf.json | multipleOf instance much smaller than the divisor | 1e-20 is not a multiple of 1",
       "vocabulary.json | schema that uses custom metaschema with no validation vocabulary (recursive anchor) | no validation: invalid number, but it still validates"
     ],
     "yaml": [
@@ -459,9 +444,6 @@
       "id.json | refs with relative uris and defs | invalid on outer field",
       "id.json | relative refs with absolute uris and defs | invalid on inner field",
       "id.json | relative refs with absolute uris and defs | invalid on outer field",
-      "multipleOf.json | multipleOf very small number | 4e-8 is multiple of 1e-8",
-      "multipleOf.json | small multiple of large integer | any integer is a multiple of 1e-8",
-      "multipleOf.json | multipleOf instance much smaller than the divisor | 1e-20 is not a multiple of 1",
       "vocabulary.json | schema that uses custom metaschema with no validation vocabulary (recursive anchor) | no validation: invalid number, but it still validates"
     ]
   },
@@ -550,9 +532,6 @@
       "id.json | refs with relative uris and defs | invalid on outer field",
       "id.json | relative refs with absolute uris and defs | invalid on inner field",
       "id.json | relative refs with absolute uris and defs | invalid on outer field",
-      "multipleOf.json | multipleOf very small number | 4e-8 is multiple of 1e-8",
-      "multipleOf.json | small multiple of large integer | any integer is a multiple of 1e-8",
-      "multipleOf.json | multipleOf instance much smaller than the divisor | 1e-20 is not a multiple of 1",
       "vocabulary.json | schema that uses custom metaschema with no validation vocabulary | no validation: invalid number, but it still validates"
     ],
     "yaml": [
@@ -639,9 +618,6 @@
       "id.json | refs with relative uris and defs | invalid on outer field",
       "id.json | relative refs with absolute uris and defs | invalid on inner field",
       "id.json | relative refs with absolute uris and defs | invalid on outer field",
-      "multipleOf.json | multipleOf very small number | 4e-8 is multiple of 1e-8",
-      "multipleOf.json | small multiple of large integer | any integer is a multiple of 1e-8",
-      "multipleOf.json | multipleOf instance much smaller than the divisor | 1e-20 is not a multiple of 1",
       "vocabulary.json | schema that uses custom metaschema with no validation vocabulary | no validation: invalid number, but it still validates"
     ]
   }
