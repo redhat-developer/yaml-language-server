@@ -98,7 +98,7 @@ describe('Auto Completion Fix Tests', () => {
       const prefix = document.getText(Range.create(edit.range.start, document.positionAt(position)));
       expect(item.filterText.startsWith(prefix)).to.be.true;
       expect(item.insertTextFormat).to.equal(InsertTextFormat.PlainText);
-      expect(TextDocument.applyEdits(document, [edit])).to.equal(output);
+      expect(TextDocument.applyEdits(document, [edit, ...(item.additionalTextEdits ?? [])])).to.equal(output);
     }
 
     for (const quote of ['"', "'"]) {
@@ -201,6 +201,9 @@ describe('Auto Completion Fix Tests', () => {
         ['security: !!str "|"|', 'security: !!str "on"'],
         ['security: &a "|"|', 'security: &a "on"'],
         ['nested: {mode: "|"|}', 'nested: {mode: "on"}'],
+        ['security: "|\n|  "\nother: true', 'security: "on"\nother: true'],
+        ['security: "\n  o|"|\nother: true', 'security: "on"\nother: true'],
+        ['security: "x\n  o|n|\n  y"', 'security: "on"'],
       ]) {
         await expectQuotedEdit(input, '"on"', output);
       }

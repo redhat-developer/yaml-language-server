@@ -144,7 +144,7 @@ export class YamlCompletion {
     let lineContent = textBuffer.getLineContent(position.line);
     const lineAfterPosition = lineContent.substring(position.character);
     const areOnlySpacesAfterPosition = /^[ ]+\n?$/.test(lineAfterPosition);
-    let quotedValue: { quote: string; range: Range } | undefined;
+    let quotedValue: { quote: string; filterPrefix: string; range: Range; otherLineEdits: TextEdit[] } | undefined;
     if (isScalar(node) && (node.type === 'QUOTE_SINGLE' || node.type === 'QUOTE_DOUBLE') && node.range[0] < offset) {
       const [start, end] = node.range;
       const quote = text[start];
@@ -154,13 +154,25 @@ export class YamlCompletion {
       const hasClosingQuote =
         quote === text[end - 1] && /^(?:'(?:[^']|'')*'|"(?:[^"\\]|\\[\s\S])*")$/.test(text.slice(start, end));
       const editEnd = hasClosingQuote ? end : Math.min(end, lineEnd);
+      const onOpeningLine = start >= lineStart;
       if (
         ((isPair(parent) && parent.value === node) || isSeq(parent)) &&
-        start >= lineStart &&
-        editEnd <= lineEnd &&
+        (onOpeningLine || hasClosingQuote) &&
         offset <= (hasClosingQuote ? editEnd - 1 : editEnd)
       ) {
-        quotedValue = { quote, range: Range.create(document.positionAt(start), document.positionAt(editEnd)) };
+        const rangeStart = onOpeningLine ? start : Math.min(lineStart + lineContent.search(/\S|$/), offset);
+        const rangeEnd = Math.min(editEnd, lineEnd);
+        quotedValue = {
+          quote,
+          filterPrefix: onOpeningLine ? quote : '',
+          range: Range.create(document.positionAt(rangeStart), document.positionAt(rangeEnd)),
+          otherLineEdits: [
+            [start, rangeStart],
+            [rangeEnd, editEnd],
+          ]
+            .filter(([from, to]) => from < to)
+            .map(([from, to]) => TextEdit.del(Range.create(document.positionAt(from), document.positionAt(to)))),
+        };
       }
     }
 
@@ -263,8 +275,7 @@ export class YamlCompletion {
           }
         }
         if (quotedValue) {
-          // The editor filters starting at the opening quote of the replacement range.
-          completionItem.filterText = quotedValue.quote + (completionItem.filterText ?? label);
+          completionItem.filterText = quotedValue.filterPrefix + (completionItem.filterText ?? label);
         }
 
         if (completionItem.label.toLowerCase() === 'regular expression') {
@@ -290,6 +301,10 @@ export class YamlCompletion {
           if (overwriteRange && overwriteRange.start.line === overwriteRange.end.line) {
             completionItem.textEdit = TextEdit.replace(overwriteRange, completionItem.insertText);
           }
+        }
+
+        if (quotedValue?.otherLineEdits.length && completionItem.textEdit) {
+          completionItem.additionalTextEdits = quotedValue.otherLineEdits;
         }
 
         completionItem.label = label;
@@ -434,7 +449,7 @@ export class YamlCompletion {
               if (node.value) {
                 if (isPair(parent)) {
                   if (parent.value === node) {
-                    if (lineContent.trim().length > 0 && lineContent.indexOf(':') < 0) {
+                    if (!quotedValue && lineContent.trim().length > 0 && lineContent.indexOf(':') < 0) {
                       const map = this.createTempObjNode(currentWord, node, currentDoc);
                       const parentParent = currentDoc.getParent(parent);
                       if (isSeq(currentDoc.internalDocument.contents)) {
