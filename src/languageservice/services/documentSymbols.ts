@@ -26,11 +26,24 @@ export class YAMLDocumentSymbols {
         return null;
       }
 
-      for (const yamlDoc of doc.documents) {
-        if (yamlDoc.root) {
-          results = results.concat(this.findFlatDocumentSymbols(document, yamlDoc.root, context));
+      // A stream of documents keeps the boundary between them in the outline: each document's
+      // symbols sit under a `Document N` entry instead of running together in one flat list.
+      const grouped = doc.documents.length > 1;
+      doc.documents.forEach((yamlDoc, index) => {
+        if (!yamlDoc.root) {
+          return;
         }
-      }
+        const containerName = grouped ? getDocumentLabel(index) : '';
+        if (grouped) {
+          results.push({
+            name: containerName,
+            kind: SymbolKind.Module,
+            location: Location.create(document.uri, getRange(document, yamlDoc.root)),
+            containerName: '',
+          });
+        }
+        results = results.concat(this.findFlatDocumentSymbols(document, yamlDoc.root, context, containerName));
+      });
     } catch (err) {
       this.telemetry?.sendError('yaml.documentSymbols.error', err);
     }
@@ -48,11 +61,27 @@ export class YAMLDocumentSymbols {
         return null;
       }
 
-      for (const yamlDoc of doc.documents) {
-        if (yamlDoc.root) {
-          results = results.concat(this.findHierarchicalSymbols(document, yamlDoc.root, context));
+      // A stream of documents keeps the boundary between them in the outline: each document's
+      // symbols sit under a `Document N` entry instead of running together at the top level.
+      const grouped = doc.documents.length > 1;
+      doc.documents.forEach((yamlDoc, index) => {
+        if (!yamlDoc.root) {
+          return;
         }
-      }
+        const children = this.findHierarchicalSymbols(document, yamlDoc.root, context);
+        if (!grouped) {
+          results = results.concat(children);
+          return;
+        }
+        const range = getRange(document, yamlDoc.root);
+        results.push({
+          name: getDocumentLabel(index),
+          kind: SymbolKind.Module,
+          range,
+          selectionRange: range,
+          children,
+        });
+      });
     } catch (err) {
       this.telemetry?.sendError('yaml.hierarchicalDocumentSymbols.error', err);
     }
@@ -60,9 +89,14 @@ export class YAMLDocumentSymbols {
     return results;
   }
 
-  private findFlatDocumentSymbols(document: TextDocument, root: ASTNode, context: DocumentSymbolsContext): SymbolInformation[] {
+  private findFlatDocumentSymbols(
+    document: TextDocument,
+    root: ASTNode,
+    context: DocumentSymbolsContext,
+    containerName = ''
+  ): SymbolInformation[] {
     let limit = context.resultLimit || Number.MAX_VALUE;
-    const toVisit: { node: ASTNode; containerName: string }[] = [{ node: root, containerName: '' }];
+    const toVisit: { node: ASTNode; containerName: string }[] = [{ node: root, containerName }];
     let nextToVisit = 0;
     let limitExceeded = false;
     const result: SymbolInformation[] = [];
@@ -174,6 +208,11 @@ export class YAMLDocumentSymbols {
     }
     return result;
   }
+}
+
+/** The outline entry a document in a stream is grouped under, as the outline needs a name for it. */
+function getDocumentLabel(index: number): string {
+  return `Document ${index}`;
 }
 
 function getSymbolKind(nodeType: string): SymbolKind {
