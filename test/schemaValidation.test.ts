@@ -2619,12 +2619,13 @@ option: local
         },
       };
       schemaProvider.addSchema(SCHEMA_ID, schema);
-      const content = `- 10.15.12.500`;
-      const result = await parseSetup(content);
-      expect(result).to.be.not.empty;
+      for (const value of ['10.15.12.500', '1:2', '2001:db8::1::2', '::ffff:192.168.0.01', '::1\t', '::1]/path']) {
+        const content = `- ${JSON.stringify(value)}`;
+        const result = await parseSetup(content);
+        expect(result, content).to.have.lengthOf(1);
+        assert.deepStrictEqual(result[0].message, 'String does not match IPv6 format.');
+      }
       expect(telemetry.messages).to.be.empty;
-      expect(result.length).to.eq(1);
-      assert.deepStrictEqual(result[0].message, 'String does not match IPv6 format.');
     });
 
     it('schema should validate ipv6 format - Positive Case', async () => {
@@ -2636,7 +2637,7 @@ option: local
         },
       };
       schemaProvider.addSchema(SCHEMA_ID, schema);
-      const content = `- 2001:0db8:85a3:0000:0000:8a2e:0370:7334\n- 2001:0db8:85a3:0000:0000:8a2e:0370:7334\n- FEDC:BA98:7654:3210:FEDC:BA98:7654:3210\n- 1080::8:800:200C:417A\n- FF01::101\n- ::1`;
+      const content = `- 2001:0db8:85a3:0000:0000:8a2e:0370:7334\n- FEDC:BA98:7654:3210:FEDC:BA98:7654:3210\n- 1080::8:800:200C:417A\n- FF01::101\n- ::1\n- ::ffff:192.0.2.1`;
       const result = await parseSetup(content);
       expect(result).to.be.empty;
       expect(telemetry.messages).to.be.empty;
