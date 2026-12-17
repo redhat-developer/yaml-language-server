@@ -121,36 +121,44 @@ class NoOpSchemaCollector implements ISchemaCollector {
   }
 }
 
-export const formats: Record<string, { errorMessage: string; pattern: RegExp }> = {
+export const formats: Record<string, { errorMessage: string; validator: { test(value: string): boolean } }> = {
   'color-hex': {
     errorMessage: l10n.t('Invalid color format. Use #RGB, #RGBA, #RRGGBB or #RRGGBBAA.'),
-    pattern: /^#([0-9A-Fa-f]{3,4}|([0-9A-Fa-f]{2}){3,4})$/,
+    validator: /^#([0-9A-Fa-f]{3,4}|([0-9A-Fa-f]{2}){3,4})$/,
   },
   'date-time': {
     errorMessage: l10n.t('String is not a RFC3339 date-time.'),
-    pattern:
+    validator:
       /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9]|60)(\.[0-9]+)?(Z|(\+|-)([01][0-9]|2[0-3]):([0-5][0-9]))$/i,
   },
   date: {
     errorMessage: l10n.t('String is not a RFC3339 date.'),
-    pattern: /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/i,
+    validator: /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/i,
   },
   time: {
     errorMessage: l10n.t('String is not a RFC3339 time.'),
-    pattern: /^([01][0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9]|60)(\.[0-9]+)?(Z|(\+|-)([01][0-9]|2[0-3]):([0-5][0-9]))$/i,
+    validator: /^([01][0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9]|60)(\.[0-9]+)?(Z|(\+|-)([01][0-9]|2[0-3]):([0-5][0-9]))$/i,
   },
   email: {
     errorMessage: l10n.t('String is not an e-mail address.'),
-    pattern:
+    validator:
       /^(([^<>()[\]\\.,;:\s@"]+(\.[^<>()[\]\\.,;:\s@"]+)*)|(".+"))@((\[[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}])|(([a-zA-Z\-0-9]+\.)+[a-zA-Z]{2,}))$/,
   },
   ipv4: {
     errorMessage: l10n.t('String does not match IPv4 format.'),
-    pattern: /^((25[0-5]|(2[0-4]|1\d|[1-9]|)\d)\.?\b){4}$/,
+    validator: /^((25[0-5]|(2[0-4]|1\d|[1-9]|)\d)\.?\b){4}$/,
   },
   ipv6: {
     errorMessage: l10n.t('String does not match IPv6 format.'),
-    pattern: /^([0-9a-f]|:){1,4}(:([0-9a-f]{0,4})*){1,7}$/i,
+    validator: {
+      test(value) {
+        const lastGroup = value.slice(value.lastIndexOf(':') + 1);
+        // Some browser URL parsers accept leading zeroes in embedded IPv4 octets.
+        const hasPaddedIPv4Octet = lastGroup.includes('.') && /(?:^|\.)0\d/.test(lastGroup);
+        // Filter out URL delimiters and whitespace before parsing the address as a bracketed host.
+        return !hasPaddedIPv4Octet && !/[^0-9a-f:.]/i.test(value) && URL.canParse(`http://[${value}]/`);
+      },
+    },
   },
 };
 
@@ -909,7 +917,7 @@ export abstract class BaseValidator {
         case 'ipv4':
         case 'ipv6': {
           const format = formats[schema.format];
-          if (!value || !format.pattern.test(value)) {
+          if (!value || !format.validator.test(value)) {
             validationResult.problems.push({
               location: { offset: node.offset, length: node.length },
               severity: DiagnosticSeverity.Warning,
