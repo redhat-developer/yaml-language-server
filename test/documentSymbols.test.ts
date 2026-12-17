@@ -11,7 +11,7 @@ import {
   createExpectedDocumentSymbolNoDetail,
 } from './utils/verifyError.js';
 import type { DocumentSymbol, SymbolInformation } from 'vscode-languageserver-types';
-import { SymbolKind } from 'vscode-languageserver-types';
+import { Range, SymbolKind } from 'vscode-languageserver-types';
 import assert from 'assert';
 import { ServiceSetup } from './utils/serviceSetup.js';
 import type { SettingsState } from '../src/yamlSettings.js';
@@ -135,9 +135,12 @@ describe('Document Symbols Tests', () => {
     it('Document Symbols with multi documents', () => {
       const content = '---\nanalytics: true\n...\n---\njson: test\n...';
       const symbols = parseNonHierarchicalSetup(content);
-      assert.equal(symbols.length, 2);
-      assert.deepEqual(symbols[0], createExpectedSymbolInformation('analytics', 17, '', TEST_URI, 1, 0, 1, 15));
-      assert.deepEqual(symbols[1], createExpectedSymbolInformation('json', 15, '', TEST_URI, 4, 0, 4, 10));
+      // Each document keeps its own entry, and its symbols name it as their container.
+      assert.equal(symbols.length, 4);
+      assert.deepEqual(symbols[0], createExpectedSymbolInformation('Document 0', SymbolKind.Module, '', TEST_URI, 1, 0, 1, 15));
+      assert.deepEqual(symbols[1], createExpectedSymbolInformation('analytics', 17, 'Document 0', TEST_URI, 1, 0, 1, 15));
+      assert.deepEqual(symbols[2], createExpectedSymbolInformation('Document 1', SymbolKind.Module, '', TEST_URI, 4, 0, 4, 10));
+      assert.deepEqual(symbols[3], createExpectedSymbolInformation('json', 15, 'Document 1', TEST_URI, 4, 0, 4, 10));
     });
 
     it('Document symbols with a limit', () => {
@@ -152,6 +155,25 @@ describe('Document Symbols Tests', () => {
   });
 
   describe('Document Symbols Tests (Hierarchical)', function () {
+    /** The entry a document in a stream is grouped under: no detail, and a range over the whole
+     * document, which is what the symbol provider builds for it. */
+    function documentSymbol(
+      index: number,
+      startLine: number,
+      endLine: number,
+      endCharacter: number,
+      children: DocumentSymbol[]
+    ): DocumentSymbol {
+      const range = Range.create(startLine, 0, endLine, endCharacter);
+      return {
+        name: `Document ${index}`,
+        kind: SymbolKind.Module,
+        range,
+        selectionRange: range,
+        children,
+      };
+    }
+
     function parseHierarchicalSetup(content: string): DocumentSymbol[] | SymbolInformation[] {
       const testTextDocument = setupTextDocument(content);
       yamlSettings.hierarchicalDocumentSymbolSupport = true;
@@ -255,12 +277,41 @@ describe('Document Symbols Tests', () => {
     it('Document Symbols with multi documents', () => {
       const content = '---\nanalytics: true\n...\n---\njson: test\n...';
       const symbols = parseHierarchicalSetup(content);
+      // Each document keeps its own entry, and its symbols sit under it rather than beside it.
       assert.equal(symbols.length, 2);
       assert.deepEqual(
         symbols[0],
-        createExpectedDocumentSymbol('analytics', SymbolKind.Boolean, 1, 0, 1, 15, 1, 0, 1, 9, [], 'true')
+        documentSymbol(0, 1, 1, 15, [
+          createExpectedDocumentSymbol('analytics', SymbolKind.Boolean, 1, 0, 1, 15, 1, 0, 1, 9, [], 'true'),
+        ])
       );
-      assert.deepEqual(symbols[1], createExpectedDocumentSymbol('json', SymbolKind.String, 4, 0, 4, 10, 4, 0, 4, 4, [], 'test'));
+      assert.deepEqual(
+        symbols[1],
+        documentSymbol(1, 4, 4, 10, [
+          createExpectedDocumentSymbol('json', SymbolKind.String, 4, 0, 4, 10, 4, 0, 4, 4, [], 'test'),
+        ])
+      );
+    });
+
+    it('Document Symbols with a stream of documents keeps each document whole', () => {
+      const content = 'name: first\nsettings:\n  enabled: true\n---\nname: second\nsettings:\n  enabled: false';
+      const symbols = parseHierarchicalSetup(content);
+      assert.equal(symbols.length, 2);
+      assert.deepEqual(
+        symbols.map((symbol) => symbol.name),
+        ['Document 0', 'Document 1']
+      );
+      assert.deepEqual(
+        symbols.map((symbol) => (symbol as DocumentSymbol).children.map((child) => child.name)),
+        [
+          ['name', 'settings'],
+          ['name', 'settings'],
+        ]
+      );
+      assert.deepEqual(
+        (symbols[1] as DocumentSymbol).children[1].children.map((child) => child.name),
+        ['enabled']
+      );
     });
 
     it('Document Symbols with complex mapping and aliases', () => {
