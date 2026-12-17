@@ -375,7 +375,8 @@ export class YamlCompletion {
       proposed,
     };
 
-    if (this.customTags && this.customTags.length > 0) {
+    const canBeTag = currentWord === '' || currentWord.startsWith('!');
+    if (this.customTags && this.customTags.length > 0 && canBeTag && !isInComment(doc.tokens, offset)) {
       this.getCustomTagValueCompletions(collector);
     }
 
