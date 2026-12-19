@@ -2610,6 +2610,22 @@ option: local
       expect(telemetry.messages).to.be.empty;
     });
 
+    for (const format of ['date', 'date-time']) {
+      it(`schema should check calendar dates for ${format}`, async () => {
+        schemaProvider.addSchema(SCHEMA_ID, { type: 'string', format });
+        const suffix = format === 'date' ? '' : 'T23:30:00-02:00';
+        for (const date of ['0100-02-29', '2023-02-29', '2024-02-30', '2024-04-31']) {
+          const result = await parseSetup(`"${date}${suffix}"`);
+          expect(result, date).to.have.lengthOf(1);
+          assert.deepStrictEqual(result[0].message, `String is not a RFC3339 ${format}.`);
+        }
+        for (const date of ['2000-02-29', '2024-02-29', '2024-04-30', '2024-12-31']) {
+          expect(await parseSetup(`"${date}${suffix}"`), date).to.be.empty;
+        }
+        expect(telemetry.messages).to.be.empty;
+      });
+    }
+
     it('schema should validate ipv6 format - Negative Case', async () => {
       const schema = {
         type: 'array',

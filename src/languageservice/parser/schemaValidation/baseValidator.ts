@@ -121,6 +121,24 @@ class NoOpSchemaCollector implements ISchemaCollector {
   }
 }
 
+const timePattern = /^([01][0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9]|60)(\.[0-9]+)?(Z|(\+|-)([01][0-9]|2[0-3]):([0-5][0-9]))$/i;
+
+function isValidDate(value: string): boolean {
+  const match = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/.exec(value);
+  if (!match) {
+    return false;
+  }
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month === 2) {
+    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+    return day <= (leap ? 29 : 28);
+  }
+  return day !== 31 || ![4, 6, 9, 11].includes(month);
+}
+
 export const formats: Record<string, { errorMessage: string; validator: { test(value: string): boolean } }> = {
   'color-hex': {
     errorMessage: l10n.t('Invalid color format. Use #RGB, #RGBA, #RRGGBB or #RRGGBBAA.'),
@@ -128,16 +146,19 @@ export const formats: Record<string, { errorMessage: string; validator: { test(v
   },
   'date-time': {
     errorMessage: l10n.t('String is not a RFC3339 date-time.'),
-    validator:
-      /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9]|60)(\.[0-9]+)?(Z|(\+|-)([01][0-9]|2[0-3]):([0-5][0-9]))$/i,
+    validator: {
+      test(value) {
+        return value[10]?.toUpperCase() === 'T' && isValidDate(value.slice(0, 10)) && timePattern.test(value.slice(11));
+      },
+    },
   },
   date: {
     errorMessage: l10n.t('String is not a RFC3339 date.'),
-    validator: /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/i,
+    validator: { test: isValidDate },
   },
   time: {
     errorMessage: l10n.t('String is not a RFC3339 time.'),
-    validator: /^([01][0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9]|60)(\.[0-9]+)?(Z|(\+|-)([01][0-9]|2[0-3]):([0-5][0-9]))$/i,
+    validator: timePattern,
   },
   email: {
     errorMessage: l10n.t('String is not an e-mail address.'),
