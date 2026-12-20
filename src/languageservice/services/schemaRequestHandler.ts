@@ -1,12 +1,11 @@
 import { join } from 'path';
-import { getErrorStatusDescription, xhr } from 'request-light';
-import * as URL from 'url';
+import requestLight from 'request-light';
 import type { Connection, WorkspaceFolder } from 'vscode-languageserver';
 import { RequestType } from 'vscode-languageserver';
 import { URI } from 'vscode-uri';
-import { CustomSchemaContentRequest, VSCodeContentRequest } from '../../requestTypes';
-import { isRelativePath, relativeToAbsolutePath } from '../utils/paths';
-import type { WorkspaceContextService } from '../yamlLanguageService';
+import { CustomSchemaContentRequest, VSCodeContentRequest } from '../../requestTypes.js';
+import { isRelativePath, relativeToAbsolutePath } from '../utils/paths.js';
+import type { WorkspaceContextService } from '../yamlLanguageService.js';
 
 export interface FileSystem {
   readFile(fsPath: string, encoding?: string): Promise<string>;
@@ -120,7 +119,7 @@ async function requestSchemaWithRetry(
 
   for (let attempt = 0; ; attempt++) {
     try {
-      const response = await xhr({ url, followRedirects: 5, headers });
+      const response = await requestLight.xhr({ url, followRedirects: 5, headers });
       return response.responseText;
     } catch (error) {
       if (attempt >= maxRetries || !isRetryableError(error)) {
@@ -129,6 +128,20 @@ async function requestSchemaWithRetry(
       await delay(getRetryDelay(error, attempt));
     }
   }
+}
+
+function getSchemaRequestErrorMessage(error: unknown): string {
+  const response = error as { responseText?: string; message?: string; status?: number; code?: number } | undefined;
+  const message =
+    response?.responseText || response?.message || requestLight.getErrorStatusDescription(response?.status) || String(error);
+  const status = response?.status ?? response?.code;
+  if (typeof status === 'number' && status >= 400 && status < 600) {
+    if (message.toLowerCase().includes('html>')) {
+      return `HTTP response code ${status}`;
+    }
+    return `HTTP response code ${status}: ${message}`;
+  }
+  return message;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -202,7 +215,7 @@ export const schemaRequestHandler = async (
       try {
         return await connection.sendRequest(VSCodeContentRequest.type, uri);
       } catch (error) {
-        throw error.message;
+        throw getSchemaRequestErrorMessage(error);
       }
     }
 
@@ -217,7 +230,7 @@ export const schemaRequestHandler = async (
     try {
       return await requestSchemaWithRetry(uri, headers, retryOptions);
     } catch (error) {
-      throw error.responseText || getErrorStatusDescription(error.status) || error.toString();
+      throw getSchemaRequestErrorMessage(error);
     }
   }
 
@@ -227,6 +240,6 @@ export const schemaRequestHandler = async (
 
 export const workspaceContext: WorkspaceContextService = {
   resolveRelativePath: (relativePath: string, resource: string) => {
-    return URL.resolve(resource, relativePath);
+    return new URL(relativePath, resource).toString();
   },
 };

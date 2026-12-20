@@ -1,7 +1,8 @@
+import { describe, it } from 'node:test';
 import { expect } from 'chai';
 import type { TextEdit } from 'vscode-languageserver-types';
 import { Position } from 'vscode-languageserver-types';
-import { setupLanguageService, setupTextDocument, TEST_URI } from './utils/testHelper';
+import { setupLanguageService, setupTextDocument, TEST_URI } from './utils/testHelper.js';
 import type { TextDocument } from 'vscode-languageserver-textdocument';
 
 function applyEdits(document: TextDocument, edits: TextEdit[]): string {
@@ -64,6 +65,19 @@ describe('YAML Rename', () => {
     const edits = result?.changes?.[TEST_URI];
     const updated = applyEdits(document, edits);
     expect(updated).to.equal('---\nfoo: &a 1\nbar: *a\n---\nfoo: &c 1\nbar: *c\n');
+  });
+
+  it('only renames aliases that refer to the renamed anchor', () => {
+    const { languageService } = setupLanguageService({});
+    const document = setupTextDocument('a: &x 1\nb: *x\nc: &x 2\nd: *x\n');
+
+    const result = languageService.doRename(document, {
+      position: Position.create(0, 4),
+      textDocument: { uri: TEST_URI },
+      newName: 'y',
+    });
+
+    expect(applyEdits(document, result?.changes?.[TEST_URI])).to.equal('a: &y 1\nb: *y\nc: &x 2\nd: *x\n');
   });
 
   it('returns null for unresolved alias', () => {

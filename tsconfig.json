@@ -6,15 +6,15 @@
     "module": "nodenext",
     "noImplicitAny": false,
     "noImplicitThis": false,
-    "outDir": "./out/server",
+    "outDir": "./out",
     "skipLibCheck": true,
     "sourceMap": true,
     "strictFunctionTypes": false,
     "strictNullChecks": false,
     "target": "es2020",
-    "types": ["mocha", "node"],
+    "types": ["node"],
     "useUnknownInCatchVariables": false
   },
   "include": ["src", "test"],
-  "exclude": ["node_modules", "out"]
+  "exclude": ["node_modules", "out", "test/JSON-Schema-Test-Suite"]
 }

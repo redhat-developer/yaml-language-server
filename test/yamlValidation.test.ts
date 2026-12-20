@@ -2,16 +2,17 @@
  *  Copyright (c) Red Hat. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+
+import { describe, it, before, afterEach, mock } from 'node:test';
 import type { Diagnostic } from 'vscode-languageserver-types';
 import { DiagnosticSeverity } from 'vscode-languageserver-types';
-import type { ValidationHandler } from '../src/languageserver/handlers/validationHandlers';
-import type { SettingsState } from '../src/yamlSettings';
-import { TextDocumentTestManager } from '../src/yamlSettings';
-import { ServiceSetup } from './utils/serviceSetup';
-import { setupLanguageService, setupSchemaIDTextDocument } from './utils/testHelper';
+import type { ValidationHandler } from '../src/languageserver/handlers/validationHandlers.js';
+import type { SettingsState } from '../src/yamlSettings.js';
+import { TextDocumentTestManager } from '../src/yamlSettings.js';
+import { ServiceSetup } from './utils/serviceSetup.js';
+import { setupLanguageService, setupSchemaIDTextDocument } from './utils/testHelper.js';
 import { expect } from 'chai';
-import * as sinon from 'sinon';
-import { createExpectedError, createUnusedAnchorDiagnostic } from './utils/verifyError';
+import { createExpectedError, createUnusedAnchorDiagnostic } from './utils/verifyError.js';
 
 type ValidationHandlerWithConnection = {
   connection: {
@@ -22,13 +23,12 @@ type ValidationHandlerWithConnection = {
 };
 
 describe('YAML Validation Tests', () => {
-  const sandbox = sinon.createSandbox();
   let languageSettingsSetup: ServiceSetup;
   let validationHandler: ValidationHandler;
   let yamlSettings: SettingsState;
 
   afterEach(() => {
-    sandbox.restore();
+    mock.reset();
   });
 
   before(() => {
@@ -52,7 +52,7 @@ describe('YAML Validation Tests', () => {
     yamlSettings.documents = new TextDocumentTestManager();
     (yamlSettings.documents as TextDocumentTestManager).set(testTextDocument);
     const connection = (validationHandler as unknown as ValidationHandlerWithConnection).connection;
-    sandbox.stub(connection.workspace, 'getConfiguration').resolves({ 'yaml.validate': false });
+    mock.method(connection.workspace, 'getConfiguration', () => Promise.resolve({ 'yaml.validate': false }));
     yamlSettings.hasConfigurationCapability = true;
     const result = await validationHandler.validateTextDocument(testTextDocument);
     expect(result).to.be.empty;
@@ -125,6 +125,23 @@ ee: *g`;
         createUnusedAnchorDiagnostic('Unused anchor "&a"', 4, 2, 4, 4),
         createUnusedAnchorDiagnostic('Unused anchor "&aa"', 5, 0, 5, 3),
         createUnusedAnchorDiagnostic('Unused anchor "&e"', 8, 4, 8, 6),
+      ]);
+    });
+  });
+
+  describe('Anchor and alias resolution in diagnostics', () => {
+    it('reports an anchor whose name is redefined before any alias uses it', async () => {
+      const result = await parseSetup(`a: &x 1
+b: &x 2
+c: *x`);
+      expect(result).to.deep.equal([createUnusedAnchorDiagnostic('Unused anchor "&x"', 0, 3, 0, 5)]);
+    });
+
+    it('does not resolve an alias to an anchor after it', async () => {
+      const result = await parseSetup('a: *x\nb: &x 1');
+      expect(result).to.have.deep.members([
+        createUnusedAnchorDiagnostic('Unresolved alias "*x"', 0, 3, 0, 5),
+        createUnusedAnchorDiagnostic('Unused anchor "&x"', 1, 3, 1, 5),
       ]);
     });
   });
@@ -216,6 +233,25 @@ animals: [dog , cat , mouse]  `;
       expect(result).to.include.deep.members([
         createExpectedError('Flow style mapping is forbidden', 0, 8, 0, 10, DiagnosticSeverity.Error, 'YAML', 'flowMap'),
         createExpectedError('Flow style sequence is forbidden', 1, 9, 1, 11, DiagnosticSeverity.Error, 'YAML', 'flowSeq'),
+      ]);
+    });
+    it('should keep syntax errors when a flow collection is not closed', async () => {
+      const yaml = 'datacenter: {location: canada\nanimals: [dog, cat]\nhosts: [phl-42';
+      yamlSettings.style = {
+        flowMapping: 'forbid',
+        flowSequence: 'forbid',
+      };
+      languageSettingsSetup = new ServiceSetup().withValidate().withFlowMapping('forbid').withFlowSequence('forbid');
+      const { validationHandler: valHandler, yamlSettings: settings } = setupLanguageService(
+        languageSettingsSetup.languageSettings
+      );
+      validationHandler = valHandler;
+      yamlSettings = settings;
+      const result = await parseSetup(yaml);
+      expect(result).to.deep.equal([
+        createExpectedError('Flow map in block collection must be sufficiently indented and end with a }', 1, 0, 1, 20),
+        createExpectedError('Flow sequence in block collection must be sufficiently indented and end with a ]', 2, 14, 2, 14),
+        createExpectedError('Flow style sequence is forbidden', 1, 9, 1, 19, DiagnosticSeverity.Error, 'YAML', 'flowSeq'),
       ]);
     });
   });

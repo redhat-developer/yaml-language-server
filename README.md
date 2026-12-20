@@ -40,7 +40,8 @@ The server supports the following settings supplied by LSP clients:
 - `yaml.yamlVersion`: Set default YAML spec version (`1.2` or `1.1`). Defaults to `1.2`.
 - `yaml.maxItemsComputed`: The maximum number of document symbols and folding regions computed (limited for performance reasons). Defaults to `5000`.
 - `yaml.format.enable`: Enable/disable the default YAML formatter. Defaults to `true`.
-- `yaml.format.singleQuote`: Use single quotes instead of double quotes. Defaults to `false`.
+- `yaml.format.singleQuote`: Prefer single quotes over double quotes. How strictly this is applied is controlled by `yaml.format.quoteStyle`. Defaults to `false`.
+- `yaml.format.quoteStyle`: Quote style for quoted strings. `avoidEscapes`: use the preferred quote unless the other quote avoids escaping (e.g. `"say \"hi\""` becomes `'say "hi"'`), `consistent`: always use the preferred quote, `preserve`: keep each string's existing quotes. Defaults to `avoidEscapes`.
 - `yaml.format.bracketSpacing`: Print spaces between brackets in objects. Defaults to `true`.
 - `yaml.format.proseWrap`: Control prose wrapping behavior. `always`: wrap prose if it exceeds the print width, `never`: never wrap the prose, `preserve`: wrap prose as-is. Defaults to `preserve`.
 - `yaml.format.printWidth`: Specify the line length that the printer will wrap on. Defaults to `80`.
@@ -395,14 +396,14 @@ npm install
 npm run build
 ```
 
-The built server is located at `./out/server/src/server.js`.
+The built server is located at `./out/src/server.js`.
 
 Run the built server with the communication channel required by your client:
 
 ```sh
-node ./out/server/src/server.js --stdio
-node ./out/server/src/server.js --socket=<port>
-node ./out/server/src/server.js --node-ipc
+node ./out/src/server.js --stdio
+node ./out/src/server.js --socket=<port>
+node ./out/src/server.js --node-ipc
 ```
 
 #### Using the container image
@@ -423,7 +424,7 @@ docker run --rm -p <port>:<port> quay.io/redhat-developer/yaml-language-server:l
 
 ## LSP extensions
 
-The server uses `vscode-languageserver@^9.0.0` and implements [LSP 3.17](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/).
+The server uses `vscode-languageserver@^10.1.2` and implements [LSP 3.18](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.18/specification/).
 
 The following non-standard LSP extensions support schema association, custom schema providers, and schema selection.
 
@@ -594,7 +595,7 @@ interface JSONSchemaDescriptionExt extends JSONSchemaDescription {
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) v18.18.0 or higher
+- [Node.js](https://nodejs.org/) v22.13.0 or higher
 - npm
 
 ### Setup
@@ -614,13 +615,29 @@ Build the language server:
 npm run build
 ```
 
-The main server output is generated in `out/server/src`.
+Building YAML Language Server produces [ES modules](https://tc39.es/ecma262/#sec-modules) (ESM) and TypeScript declarations under `out/src`.
 
-Use `npm test` to run tests.
+The browser server entry point is `out/src/webworker/yamlServerMain.js`.
 
-### Module builds
+> **Note:** Starting with `yaml-language-server@2.0.0`, the package publishes a single ESM build under `out/src`, replacing the CommonJS build under `out/server/src` and the separate builds under `lib/esm` and `lib/umd`. Consumers referencing these previous output paths must update them to `out/src`. CommonJS and UMD builds are no longer provided.
 
-Building YAML Language Server produces [CommonJS](http://www.commonjs.org/) output in the `out/server/src` directory. In addition, a build also produces [UMD](https://github.com/umdjs/umd) (Universal Module Definition) modules and [ES Modules](https://tc39.es/ecma262/#sec-modules) (ESM) in the `lib` directory. These module formats support different server-side module loaders and browser bundlers such as webpack.
+### Test
+
+Run the test suite:
+
+```sh
+npm test
+```
+
+This command compiles the TypeScript files before running the tests.
+
+The validator is also checked against the [JSON Schema Test Suite](https://github.com/json-schema-org/JSON-Schema-Test-Suite). Those tests are skipped until the suite is fetched (CI does this):
+
+```sh
+npm run fetch-json-schema-test-suite
+```
+
+Tests the validator is known to fail are listed in `test/fixtures/jsonSchemaTestSuite.knownFailures.json`. After fixing a validator bug, or after moving the suite to a newer commit in `scripts/fetch-json-schema-test-suite.js`, refresh that list with `UPDATE_KNOWN_FAILURES=1 npm test`.
 
 ### CI
 

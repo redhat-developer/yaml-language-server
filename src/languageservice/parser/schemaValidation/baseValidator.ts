@@ -4,7 +4,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import type { JSONSchema, JSONSchemaRef } from '../../jsonSchema';
+import type { JSONSchema, JSONSchemaRef } from '../../jsonSchema.js';
 import type {
   ASTNode,
   ArrayASTNode,
@@ -13,20 +13,19 @@ import type {
   PropertyASTNode,
   StringASTNode,
   SchemaDraft,
-} from '../../jsonLanguageTypes';
-import { equals, isBoolean, isDefined, isIterable, isNumber, isString } from '../../utils/objects';
-import { getSchemaTypeName } from '../../utils/schemaUtils';
-import { isArrayEqual } from '../../utils/arrUtils';
-import { safeCreateUnicodeRegExp } from '../../utils/strings';
-import { FilePatternAssociation } from '../../utils/filePatternAssociation';
-import { floatSafeRemainder } from '../../utils/math';
-import { ErrorCode } from '../../jsonLanguageTypes';
+} from '../../jsonLanguageTypes.js';
+import { equals, isBoolean, isDefined, isIterable, isNumber, isString } from '../../utils/objects.js';
+import { getSchemaTypeName } from '../../utils/schemaUtils.js';
+import { isArrayEqual } from '../../utils/arrUtils.js';
+import { safeCreateUnicodeRegExp } from '../../utils/strings.js';
+import { FilePatternAssociation } from '../../utils/filePatternAssociation.js';
+import { floatSafeRemainder } from '../../utils/math.js';
+import { ErrorCode } from '../../jsonLanguageTypes.js';
 import * as l10n from '@vscode/l10n';
 import { URI } from 'vscode-uri';
 import { Diagnostic, DiagnosticSeverity, Range } from 'vscode-languageserver-types';
 import type { TextDocument } from 'vscode-languageserver-textdocument';
-import { contains, getNodeValue } from '../../utils/astNodeUtils';
-import { getValidator } from './validatorFactory';
+import { contains, getNodeValue } from '../../utils/astNodeUtils.js';
 
 export const YAML_SOURCE = 'YAML';
 const YAML_SCHEMA_PREFIX = 'yaml-schema: ';
@@ -122,36 +121,44 @@ class NoOpSchemaCollector implements ISchemaCollector {
   }
 }
 
-export const formats: Record<string, { errorMessage: string; pattern: RegExp }> = {
+export const formats: Record<string, { errorMessage: string; validator: { test(value: string): boolean } }> = {
   'color-hex': {
     errorMessage: l10n.t('Invalid color format. Use #RGB, #RGBA, #RRGGBB or #RRGGBBAA.'),
-    pattern: /^#([0-9A-Fa-f]{3,4}|([0-9A-Fa-f]{2}){3,4})$/,
+    validator: /^#([0-9A-Fa-f]{3,4}|([0-9A-Fa-f]{2}){3,4})$/,
   },
   'date-time': {
     errorMessage: l10n.t('String is not a RFC3339 date-time.'),
-    pattern:
+    validator:
       /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9]|60)(\.[0-9]+)?(Z|(\+|-)([01][0-9]|2[0-3]):([0-5][0-9]))$/i,
   },
   date: {
     errorMessage: l10n.t('String is not a RFC3339 date.'),
-    pattern: /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/i,
+    validator: /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/i,
   },
   time: {
     errorMessage: l10n.t('String is not a RFC3339 time.'),
-    pattern: /^([01][0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9]|60)(\.[0-9]+)?(Z|(\+|-)([01][0-9]|2[0-3]):([0-5][0-9]))$/i,
+    validator: /^([01][0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9]|60)(\.[0-9]+)?(Z|(\+|-)([01][0-9]|2[0-3]):([0-5][0-9]))$/i,
   },
   email: {
     errorMessage: l10n.t('String is not an e-mail address.'),
-    pattern:
+    validator:
       /^(([^<>()[\]\\.,;:\s@"]+(\.[^<>()[\]\\.,;:\s@"]+)*)|(".+"))@((\[[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}])|(([a-zA-Z\-0-9]+\.)+[a-zA-Z]{2,}))$/,
   },
   ipv4: {
     errorMessage: l10n.t('String does not match IPv4 format.'),
-    pattern: /^((25[0-5]|(2[0-4]|1\d|[1-9]|)\d)\.?\b){4}$/,
+    validator: /^((25[0-5]|(2[0-4]|1\d|[1-9]|)\d)\.?\b){4}$/,
   },
   ipv6: {
     errorMessage: l10n.t('String does not match IPv6 format.'),
-    pattern: /^([0-9a-f]|:){1,4}(:([0-9a-f]{0,4})*){1,7}$/i,
+    validator: {
+      test(value) {
+        const lastGroup = value.slice(value.lastIndexOf(':') + 1);
+        // Some browser URL parsers accept leading zeroes in embedded IPv4 octets.
+        const hasPaddedIPv4Octet = lastGroup.includes('.') && /(?:^|\.)0\d/.test(lastGroup);
+        // Filter out URL delimiters and whitespace before parsing the address as a bracketed host.
+        return !hasPaddedIPv4Octet && !/[^0-9a-f:.]/i.test(value) && URL.canParse(`http://[${value}]/`);
+      },
+    },
   },
 };
 
@@ -314,6 +321,11 @@ export interface Options {
   disableAdditionalProperties: boolean;
   uri: string;
   callFromAutoComplete?: boolean;
+  /** Whether `format` is asserted. Defaults to true. */
+  validateFormats?: boolean;
+  /** Whether a `<<` key is a YAML merge key. Defaults to true. */
+  mergeKeys?: boolean;
+  createValidator: (schemaDraft: SchemaDraft) => BaseValidator;
 }
 
 interface IValidationMatch {
@@ -323,7 +335,7 @@ interface IValidationMatch {
 }
 
 export abstract class BaseValidator {
-  protected collectSeenKeys(node: ObjectASTNode): Record<string, ASTNode> {
+  protected collectSeenKeys(node: ObjectASTNode, options: Options): Record<string, ASTNode> {
     const seenKeys: Record<string, ASTNode> = Object.create(null);
     const unprocessedNodes: PropertyASTNode[] = [...node.properties];
 
@@ -333,7 +345,7 @@ export abstract class BaseValidator {
       const key = propertyNode.keyNode.value;
 
       // YAML merge key "<<"
-      if (key === '<<' && propertyNode.valueNode) {
+      if (key === '<<' && propertyNode.valueNode && options.mergeKeys !== false) {
         const valueNode = propertyNode.valueNode;
 
         switch (valueNode.type) {
@@ -465,7 +477,7 @@ export abstract class BaseValidator {
       const subSchemaDraft = schema._schemaDraft;
       const currentSchemaDraft = this.getCurrentSchemaDraft();
       if (subSchemaDraft !== currentSchemaDraft) {
-        const subValidator = getValidator(subSchemaDraft);
+        const subValidator = options.createValidator(subSchemaDraft);
         subValidator.validateNode(node, schema, originalSchema, validationResult, matchingSchemas, options);
         return;
       }
@@ -482,7 +494,7 @@ export abstract class BaseValidator {
         this.validateArrayNode(node as ArrayASTNode, schema, originalSchema, validationResult, matchingSchemas, options);
         break;
       case 'string':
-        this.validateStringNode(node as StringASTNode, schema, originalSchema, validationResult);
+        this.validateStringNode(node as StringASTNode, schema, originalSchema, validationResult, options);
         break;
       case 'number':
         this.validateNumberNode(node as NumberASTNode, schema, originalSchema, validationResult);
@@ -511,7 +523,7 @@ export abstract class BaseValidator {
 
     // unevaluatedProperties must run AFTER validateGenericNode() (allOf/$ref/anyOf/oneOf/if/then/else/not)
     if (node.type === 'object') {
-      const seenKeys = this.collectSeenKeys(node as ObjectASTNode);
+      const seenKeys = this.collectSeenKeys(node as ObjectASTNode, options);
       this.applyUnevaluatedProperties(
         node as ObjectASTNode,
         schema,
@@ -819,11 +831,13 @@ export abstract class BaseValidator {
     node: StringASTNode,
     schema: JSONSchema,
     originalSchema: JSONSchema,
-    validationResult: ValidationResult
+    validationResult: ValidationResult,
+    options: Options
   ): void {
     const value = node.value;
+    const length = [...value].length;
 
-    if (isNumber(schema.minLength) && value.length < (schema.minLength ?? 0)) {
+    if (isNumber(schema.minLength) && length < (schema.minLength ?? 0)) {
       validationResult.problems.push({
         location: { offset: node.offset, length: node.length },
         severity: DiagnosticSeverity.Warning,
@@ -833,7 +847,7 @@ export abstract class BaseValidator {
       });
     }
 
-    if (isNumber(schema.maxLength) && value.length > (schema.maxLength ?? 0)) {
+    if (isNumber(schema.maxLength) && length > (schema.maxLength ?? 0)) {
       validationResult.problems.push({
         location: { offset: node.offset, length: node.length },
         severity: DiagnosticSeverity.Warning,
@@ -867,7 +881,7 @@ export abstract class BaseValidator {
       }
     }
 
-    if (schema.format) {
+    if (schema.format && options.validateFormats !== false) {
       switch (schema.format) {
         case 'uri':
         case 'uri-reference': {
@@ -903,7 +917,7 @@ export abstract class BaseValidator {
         case 'ipv4':
         case 'ipv6': {
           const format = formats[schema.format];
-          if (!value || !format.pattern.test(value)) {
+          if (!value || !format.validator.test(value)) {
             validationResult.problems.push({
               location: { offset: node.offset, length: node.length },
               severity: DiagnosticSeverity.Warning,
@@ -1132,7 +1146,9 @@ export abstract class BaseValidator {
   ): void {
     if (schema.uniqueItems === true) {
       const values = getNodeValue(node);
-      const duplicates = Array.isArray(values) && values.some((v, i) => i !== values.lastIndexOf(v));
+      // Compare with earlier items only: NaN never equals itself, so a findIndex lookup would flag it as its own duplicate.
+      const duplicates =
+        Array.isArray(values) && values.some((value, index) => values.slice(0, index).some((other) => equals(value, other)));
       if (duplicates) {
         validationResult.problems.push({
           location: { offset: node.offset, length: node.length },
@@ -1165,7 +1181,7 @@ export abstract class BaseValidator {
       const key = propertyNode.keyNode.value;
 
       // YAML merge key "<<"
-      if (key === '<<' && propertyNode.valueNode) {
+      if (key === '<<' && propertyNode.valueNode && options.mergeKeys !== false) {
         switch (propertyNode.valueNode.type) {
           case 'object':
             unprocessedNodes.push(...(propertyNode.valueNode as ObjectASTNode).properties);
@@ -1195,17 +1211,7 @@ export abstract class BaseValidator {
     };
 
     this.applyRequired(node, schema, originalSchema, validationResult, options, seenKeys);
-    this.applyProperties(
-      node,
-      schema,
-      originalSchema,
-      validationResult,
-      matchingSchemas,
-      options,
-      seenKeys,
-      unprocessedProperties,
-      propertyProcessed
-    );
+    this.applyProperties(node, schema, originalSchema, validationResult, matchingSchemas, options, seenKeys, propertyProcessed);
     this.applyPatternProperties(
       node,
       schema,
@@ -1214,7 +1220,6 @@ export abstract class BaseValidator {
       matchingSchemas,
       options,
       seenKeys,
-      unprocessedProperties,
       propertyProcessed
     );
     this.applyAdditionalProperties(
@@ -1268,7 +1273,6 @@ export abstract class BaseValidator {
     matchingSchemas: ISchemaCollector,
     options: Options,
     seenKeys: Record<string, ASTNode>,
-    _unprocessedProperties: string[],
     propertyProcessed: (prop: string) => void
   ): void {
     const { isKubernetes } = options;
@@ -1318,7 +1322,6 @@ export abstract class BaseValidator {
     matchingSchemas: ISchemaCollector,
     options: Options,
     seenKeys: Record<string, ASTNode>,
-    unprocessedProperties: string[],
     propertyProcessed: (prop: string) => void
   ): void {
     const { isKubernetes } = options;
@@ -1330,7 +1333,7 @@ export abstract class BaseValidator {
       const regex = safeCreateUnicodeRegExp(propertyPattern);
       if (!regex) continue;
 
-      for (const propertyName of unprocessedProperties.slice(0)) {
+      for (const propertyName of Object.keys(seenKeys)) {
         if (!regex.test(propertyName)) continue;
 
         propertyProcessed(propertyName);
@@ -1555,9 +1558,7 @@ export abstract class BaseValidator {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     _options: Options,
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    _seenKeys?: Record<string, ASTNode>,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    _unprocessedProperties?: string[]
+    _seenKeys?: Record<string, ASTNode>
   ): void {
     // no-op in draft-07
   }

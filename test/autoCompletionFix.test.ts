@@ -3,19 +3,24 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { describe, it, before, beforeEach, afterEach } from 'node:test';
+
 import type { CompletionList } from 'vscode-languageserver-types';
-import { CompletionItemKind, InsertTextFormat, Position, Range } from 'vscode-languageserver-types';
-import type { LanguageHandlers } from '../src/languageserver/handlers/languageHandlers';
-import type { LanguageService } from '../src/languageservice/yamlLanguageService';
-import type { SettingsState } from '../src/yamlSettings';
-import { TextDocumentTestManager } from '../src/yamlSettings';
-import { ServiceSetup } from './utils/serviceSetup';
-import type { TestCustomSchemaProvider } from './utils/testHelper';
-import { caretPosition, SCHEMA_ID, setupLanguageService, setupSchemaIDTextDocument } from './utils/testHelper';
+import { CompletionItemKind, InsertTextFormat, Position, Range, TextEdit } from 'vscode-languageserver-types';
+import { TextDocument } from 'vscode-languageserver-textdocument';
+import type { LanguageHandlers } from '../src/languageserver/handlers/languageHandlers.js';
+import type { LanguageService } from '../src/languageservice/yamlLanguageService.js';
+import type { SettingsState } from '../src/yamlSettings.js';
+import { TextDocumentTestManager } from '../src/yamlSettings.js';
+import { ServiceSetup } from './utils/serviceSetup.js';
+import type { TestCustomSchemaProvider } from './utils/testHelper.js';
+import { caretPosition, SCHEMA_ID, setupLanguageService, setupSchemaIDTextDocument } from './utils/testHelper.js';
 import { expect } from 'chai';
-import { createExpectedCompletion } from './utils/verifyError';
-import * as path from 'path';
-import type { JSONSchema } from './../src/languageservice/jsonSchema';
+import { createExpectedCompletion } from './utils/verifyError.js';
+import type { JSONSchema } from './../src/languageservice/jsonSchema.js';
+
+import nestedObjectArraySchema from './fixtures/test-nested-object-array.json' with { type: 'json' };
+import completionOneOfSchema from './fixtures/test-completion-oneOf.json' with { type: 'json' };
 
 describe('Auto Completion Fix Tests', () => {
   let languageSettingsSetup: ServiceSetup;
@@ -78,7 +83,161 @@ describe('Auto Completion Fix Tests', () => {
 
   afterEach(() => {
     schemaProvider.deleteSchema(SCHEMA_ID);
+    yamlSettings.yamlFormatterSettings.singleQuote = false;
     languageService.configure(languageSettingsSetup.languageSettings);
+  });
+
+  describe('quoted value completions', () => {
+    async function expectQuotedEdit(input: string, label: string, output: string): Promise<void> {
+      const { position, content } = caretPosition(input);
+      const document = setupSchemaIDTextDocument(content);
+      const { items } = await parseCaret(input);
+      const item = items.find((item) => item.label === label);
+      const edit = item?.textEdit;
+      if (!TextEdit.is(edit)) throw new Error(`Missing text edit for ${label} in ${input}`);
+      const prefix = document.getText(Range.create(edit.range.start, document.positionAt(position)));
+      expect(item.filterText.startsWith(prefix)).to.be.true;
+      expect(item.insertTextFormat).to.equal(InsertTextFormat.PlainText);
+      expect(TextDocument.applyEdits(document, [edit, ...(item.additionalTextEdits ?? [])])).to.equal(output);
+    }
+
+    for (const quote of ['"', "'"]) {
+      it(`uses the typed ${quote} even when formatting prefers the other quote style`, async () => {
+        yamlSettings.yamlFormatterSettings.singleQuote = quote === '"';
+        languageService.configure(languageSettingsSetup.languageSettings);
+        schemaProvider.addSchema(SCHEMA_ID, {
+          type: 'object',
+          properties: { security: { enum: ['off', 'on', `don't say "no" to $1`] } },
+        });
+
+        const escaped = quote === "'" ? `don''t say "no" to $1` : `don't say \\"no\\" to $1`;
+        for (const value of ['on', escaped]) {
+          const label = `${quote}${value}${quote}`;
+          await expectQuotedEdit(`security: ${quote}|${quote}| # comment`, label, `security: ${label} # comment`);
+        }
+        for (const prefix of ['', 'o']) {
+          await expectQuotedEdit(
+            `security: ${quote}${prefix}|\n|other: true`,
+            `${quote}on${quote}`,
+            `security: ${quote}on${quote}\nother: true`
+          );
+        }
+      });
+    }
+
+    it('offers numbers, booleans, null, and objects only outside quotes', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, {
+        type: 'object',
+        properties: {
+          port: { type: 'integer', default: 8080 },
+          enabled: { type: 'boolean' },
+          optional: { type: 'null' },
+          settings: { type: 'object', default: { a: 1 } },
+        },
+      });
+      for (const singleQuote of [false, true]) {
+        yamlSettings.yamlFormatterSettings.singleQuote = singleQuote;
+        languageService.configure(languageSettingsSetup.languageSettings);
+        for (const [key, prefix, value] of [
+          ['port', '8', '8080'],
+          ['enabled', 'tr', 'true'],
+          ['optional', 'nu', 'null'],
+          ['settings', '', 'Default value'],
+        ]) {
+          for (const quote of ['"', "'"]) {
+            expect((await parseCaret(`${key}: ${quote}${prefix}|${quote}|`)).items).to.be.empty;
+            expect((await parseCaret(`${key}: ${quote}${prefix}|\n|`)).items).to.be.empty;
+          }
+          const { items } = await parseCaret(`${key}: ${prefix}|\n|`);
+          expect(items.map(({ label }) => label)).to.include(value);
+        }
+      }
+    });
+
+    it('offers the string value when an enum mixes strings and other scalars', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, {
+        type: 'object',
+        properties: { value: { enum: [8080, true, null, 'null'] } },
+      });
+
+      const { items } = await parseCaret('value: "nu|"|');
+      expect(items.map(({ label }) => label)).to.deep.equal(['"null"']);
+    });
+
+    it('shows and inserts the double-quoted representation of a multiline string', async () => {
+      yamlSettings.yamlFormatterSettings.singleQuote = true;
+      languageService.configure(languageSettingsSetup.languageSettings);
+      schemaProvider.addSchema(SCHEMA_ID, {
+        type: 'object',
+        properties: { message: { type: 'string', enum: ['foo\nbar'] } },
+      });
+
+      await expectQuotedEdit("message: 'fo|'|", '"foo↵bar"', 'message: "foo\\nbar"');
+    });
+
+    it('replaces the entire contents of a quoted sequence item', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, {
+        type: 'object',
+        properties: { items: { type: 'array', items: { type: 'string', enum: ['off', 'on'] } } },
+      });
+
+      await expectQuotedEdit("items: ['o|x|']", "'on'", "items: ['on']");
+    });
+
+    it('replaces the entire quoted value in other positions', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, {
+        type: 'object',
+        properties: {
+          security: { enum: ['off', 'on'] },
+          items: { type: 'array', items: { enum: ['off', 'on'] } },
+          nested: { type: 'object', properties: { mode: { enum: ['off', 'on'] } } },
+        },
+      });
+
+      for (const [input, output] of [
+        ['items:\n  - "|"|', 'items:\n  - "on"'],
+        ['security: "|"|\r\nother: true', 'security: "on"\r\nother: true'],
+        ['security: "o|"|', 'security: "on"'],
+        ['security: !!str "|"|', 'security: !!str "on"'],
+        ['security: &a "|"|', 'security: &a "on"'],
+        ['nested: {mode: "|"|}', 'nested: {mode: "on"}'],
+        ['security: "|\n|  "\nother: true', 'security: "on"\nother: true'],
+        ['security: "\n  o|"|\nother: true', 'security: "on"\nother: true'],
+        ['security: "x\n  o|n|\n  y"', 'security: "on"'],
+      ]) {
+        await expectQuotedEdit(input, '"on"', output);
+      }
+    });
+  });
+
+  describe('nullable string defaults in object snippets', () => {
+    for (const required of [false, true]) {
+      for (const value of [null, 'null']) {
+        it(`should retain completions for ${required ? 'required' : 'optional'} properties with default ${JSON.stringify(value)}`, async () => {
+          schemaProvider.addSchema(SCHEMA_ID, {
+            type: 'object',
+            properties: {
+              first: { type: 'integer' },
+              second: {
+                type: 'object',
+                required: required ? ['name'] : [],
+                properties: {
+                  name: { type: ['string', 'null'], default: value },
+                },
+              },
+              third: { type: 'integer' },
+            },
+          });
+
+          const completion = await parseSetup('', 0, 0);
+          expect(completion.items.map((item) => item.label)).to.include.members(['first', 'second', 'third']);
+          const expectedValue = value === null ? 'null' : '"null"';
+          expect(completion.items.find((item) => item.label === 'second').insertText).to.equal(
+            `second:\n  name: \${1:${expectedValue}}`
+          );
+        });
+      }
+    }
   });
 
   it('should show completion on map under array', async () => {
@@ -196,9 +355,7 @@ spec:
   });
 
   it('should complete  array', async () => {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const schema = require(path.join(__dirname, './fixtures/test-nested-object-array.json'));
-    schemaProvider.addSchema(SCHEMA_ID, schema);
+    schemaProvider.addSchema(SCHEMA_ID, nestedObjectArraySchema as JSONSchema);
     const content = `objA:
   - name: nameA1
       
@@ -211,9 +368,7 @@ objB:
   });
 
   it('should complete array item for "oneOf" schema', async () => {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const schema = require(path.join(__dirname, './fixtures/test-completion-oneOf.json'));
-    schemaProvider.addSchema(SCHEMA_ID, schema);
+    schemaProvider.addSchema(SCHEMA_ID, completionOneOfSchema);
     const content = `metadata:
   Selector:
     query:

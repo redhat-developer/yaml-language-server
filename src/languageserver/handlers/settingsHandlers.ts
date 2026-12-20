@@ -3,22 +3,24 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import * as path from 'path';
-import { configure as configureHttpRequests, xhr } from 'request-light';
+import requestLight from 'request-light';
 import type { Connection } from 'vscode-languageserver';
 import { DidChangeConfigurationNotification, DocumentFormattingRequest } from 'vscode-languageserver';
 import { CodeLensRefreshRequest } from 'vscode-languageserver-protocol';
-import { isRelativePath, relativeToAbsolutePath } from '../../languageservice/utils/paths';
-import { checkSchemaURI, EMPTY_SCHEMA_URL, isKubernetes, JSON_SCHEMASTORE_URL } from '../../languageservice/utils/schemaUrls';
-import { equals } from '../../languageservice/utils/objects';
-import type { LanguageService, LanguageSettings, SchemasSettings } from '../../languageservice/yamlLanguageService';
-import { SchemaPriority } from '../../languageservice/yamlLanguageService';
-import { SchemaSelectionRequests } from '../../requestTypes';
-import type { Settings, SettingsState } from '../../yamlSettings';
-import type { Telemetry } from '../../languageservice/telemetry';
-import type { ValidationHandler } from './validationHandlers';
+import { isRelativePath, relativeToAbsolutePath } from '../../languageservice/utils/paths.js';
+import { checkSchemaURI, EMPTY_SCHEMA_URL, isKubernetes, JSON_SCHEMASTORE_URL } from '../../languageservice/utils/schemaUrls.js';
+import { equals } from '../../languageservice/utils/objects.js';
+import type { LanguageService, LanguageSettings, SchemasSettings } from '../../languageservice/yamlLanguageService.js';
+import { SchemaPriority } from '../../languageservice/yamlLanguageService.js';
+import { SchemaSelectionRequests } from '../../requestTypes.js';
+import type { Settings, SettingsState } from '../../yamlSettings.js';
+import type { Telemetry } from '../../languageservice/telemetry.js';
+import type { ValidationHandler } from './validationHandlers.js';
 
 export class SettingsHandler {
   private schemaSettings: SchemasSettings[] | undefined;
+  private settingsVersion = 0;
+  private releaseItemLimit?: () => void;
 
   constructor(
     private readonly connection: Connection,
@@ -44,32 +46,46 @@ export class SettingsHandler {
    *  The server pull the 'yaml', 'http.proxy', 'http.proxyStrictSSL', '[yaml]' settings sections
    */
   pullConfiguration(): Promise<void> {
-    const configurationPullPromise = this.doPullConfiguration();
+    const configurationPullPromise = this.getClientSettings().then((settings) => this.setConfiguration(settings));
     this.yamlSettings.configurationPullPromise = configurationPullPromise.catch(() => undefined);
     return configurationPullPromise;
   }
 
-  private async doPullConfiguration(): Promise<void> {
-    const config = await this.connection.workspace.getConfiguration([
-      { section: 'yaml' },
-      { section: 'http' },
-      { section: '[yaml]' },
-      { section: 'editor' },
-    ]);
-    const settings: Readonly<Settings> = {
-      yaml: config[0],
-      http: {
-        proxy: config[1]?.proxy ?? '',
-        proxyStrictSSL: config[1]?.proxyStrictSSL ?? false,
-      },
-      yamlEditor: config[2],
-      vscodeEditor: config[3],
-    };
-    await this.setConfiguration(settings);
+  private async getClientSettings(): Promise<Settings> {
+    // Schema associations can trigger another pull during startup. Share the wait
+    // so the latest reply can release all requests, even if an older reply is late.
+    const version = ++this.settingsVersion;
+    this.yamlSettings.itemLimitReady ??= new Promise<void>((resolve) => {
+      this.releaseItemLimit = resolve;
+    });
+    try {
+      const [yaml, http, yamlEditor, vscodeEditor] = await this.connection.workspace.getConfiguration([
+        { section: 'yaml' },
+        { section: 'http' },
+        { section: '[yaml]' },
+        { section: 'editor' },
+      ]);
+      if (version === this.settingsVersion && yaml) {
+        this.yamlSettings.maxItemsComputed = Math.trunc(Math.max(0, Number(yaml.maxItemsComputed))) || 5000;
+      }
+      return {
+        yaml,
+        http: { proxy: http?.proxy ?? '', proxyStrictSSL: http?.proxyStrictSSL ?? false },
+        yamlEditor,
+        vscodeEditor,
+      };
+    } finally {
+      // Symbols and folds do not need to wait for the SchemaStore catalog.
+      if (version === this.settingsVersion) {
+        this.releaseItemLimit();
+        this.releaseItemLimit = undefined;
+        this.yamlSettings.itemLimitReady = undefined;
+      }
+    }
   }
 
   private async setConfiguration(settings: Settings): Promise<void> {
-    configureHttpRequests(settings.http && settings.http.proxy, settings.http && settings.http.proxyStrictSSL);
+    requestLight.configure(settings.http && settings.http.proxy, settings.http && settings.http.proxyStrictSSL);
 
     this.yamlSettings.specificValidatorPaths = [];
     if (settings.yaml) {
@@ -105,8 +121,6 @@ export class SettingsHandler {
           : [];
       this.yamlSettings.customTags = settings.yaml.customTags ? settings.yaml.customTags : [];
 
-      this.yamlSettings.maxItemsComputed = Math.trunc(Math.max(0, Number(settings.yaml.maxItemsComputed))) || 5000;
-
       if (settings.yaml.schemaStore) {
         this.yamlSettings.schemaStoreEnabled = settings.yaml.schemaStore.enable;
         if (settings.yaml.schemaStore.url) {
@@ -125,6 +139,7 @@ export class SettingsHandler {
 
       if (settings.yaml.format) {
         this.yamlSettings.yamlFormatterSettings = {
+          quoteStyle: settings.yaml.format.quoteStyle,
           proseWrap: settings.yaml.format.proseWrap || 'preserve',
           printWidth: settings.yaml.format.printWidth || 80,
         };
@@ -242,7 +257,7 @@ export class SettingsHandler {
    */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private async getSchemaStoreMatchingSchemas(schemaStoreUrl: string): Promise<{ schemas: any[] }> {
-    const response = await xhr({ url: schemaStoreUrl });
+    const response = await requestLight.xhr({ url: schemaStoreUrl });
 
     const languageSettings = {
       schemas: [],

@@ -2,10 +2,12 @@
  *  Copyright (c) Red Hat. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import type { TestCustomSchemaProvider } from './utils/testHelper';
-import { SCHEMA_ID, setupLanguageService, setupSchemaIDTextDocument } from './utils/testHelper';
-import { createDiagnosticWithData, createExpectedError } from './utils/verifyError';
-import { ServiceSetup } from './utils/serviceSetup';
+
+import { describe, it, before, after, afterEach } from 'node:test';
+import type { TestCustomSchemaProvider } from './utils/testHelper.js';
+import { SCHEMA_ID, setupLanguageService, setupSchemaIDTextDocument, getDiagnosticMessage } from './utils/testHelper.js';
+import { createDiagnosticWithData, createExpectedError } from './utils/verifyError.js';
+import { ServiceSetup } from './utils/serviceSetup.js';
 import {
   StringTypeError,
   BooleanTypeError,
@@ -16,21 +18,24 @@ import {
   DuplicateKeyError,
   propertyIsNotAllowed,
   MissingRequiredPropWarning,
-} from './utils/errorMessages';
+} from './utils/errorMessages.js';
 import assert from 'assert';
-import * as path from 'path';
 import type { Diagnostic } from 'vscode-languageserver-types';
 import { DiagnosticSeverity, Position } from 'vscode-languageserver-types';
 import { expect } from 'chai';
-import type { SettingsState } from '../src/yamlSettings';
-import { TextDocumentTestManager } from '../src/yamlSettings';
-import type { ValidationHandler } from '../src/languageserver/handlers/validationHandlers';
-import type { LanguageService } from '../src/languageservice/yamlLanguageService';
-import type { IProblem } from '../src/languageservice/parser/schemaValidation/baseValidator';
-import type { JSONSchema } from '../src/languageservice/jsonSchema';
-import type { TestTelemetry } from './utils/testsTypes';
-import { ErrorCode } from '../src/languageservice/jsonLanguageTypes';
-import { DEFAULT_KUBERNETES_SCHEMA_VERSION } from '../src/languageservice/utils/schemaUrls';
+import type { SettingsState } from '../src/yamlSettings.js';
+import { TextDocumentTestManager } from '../src/yamlSettings.js';
+import type { ValidationHandler } from '../src/languageserver/handlers/validationHandlers.js';
+import type { LanguageService } from '../src/languageservice/yamlLanguageService.js';
+import type { IProblem } from '../src/languageservice/parser/schemaValidation/baseValidator.js';
+import type { JSONSchema } from '../src/languageservice/jsonSchema.js';
+import type { TestTelemetry } from './utils/testsTypes.js';
+import { ErrorCode } from '../src/languageservice/jsonLanguageTypes.js';
+import { YAMLSchemaService } from '../src/languageservice/services/yamlSchemaService.js';
+import { YAMLValidation } from '../src/languageservice/services/yamlValidation.js';
+import { DEFAULT_KUBERNETES_SCHEMA_VERSION } from '../src/languageservice/utils/schemaUrls.js';
+
+import multipleSimilarSchemas from './fixtures/testMultipleSimilarSchema.json' with { type: 'json' };
 
 const KUBERNETES_SCHEMA_URL = `https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master/${DEFAULT_KUBERNETES_SCHEMA_VERSION}-standalone-strict/all.json`;
 
@@ -82,6 +87,30 @@ describe('Validation Tests', () => {
   afterEach(() => {
     configureCustomTags([]);
     schemaProvider.deleteSchema(SCHEMA_ID);
+  });
+
+  it('returns a schema-load diagnostic on root for the IBM schema 404', async () => {
+    const schemaUri = 'https://ibm.com/schemas/zosconfig/v0/meta/zos_meta.schema.json';
+    const response = '<!DOCTYPE html><html>404 Not Found<script>JSON.parse(data)</script></html>';
+    const requests: string[] = [];
+    const service = new YAMLSchemaService(async (uri) => {
+      requests.push(uri);
+      throw response;
+    });
+    const validation = new YAMLValidation(service);
+    validation.configure({ validate: true, customTags: [], yamlVersion: '1.2' });
+    const document = setupSchemaIDTextDocument(`# yaml-language-server: $schema=${schemaUri}\nroot:\n  content: words`);
+
+    const diagnostics = await validation.doValidation(document);
+
+    assert.strictEqual(diagnostics.length, 1);
+    assert.strictEqual(getDiagnosticMessage(diagnostics[0]), `Unable to load schema from '${schemaUri}': ${response}.`);
+    assert.strictEqual(diagnostics[0].code, ErrorCode.SchemaResolveError);
+    assert.deepStrictEqual(diagnostics[0].range, {
+      start: Position.create(1, 0),
+      end: Position.create(1, 1),
+    });
+    assert.deepStrictEqual(requests, [schemaUri]);
   });
 
   describe('Boolean tests', () => {
@@ -443,6 +472,18 @@ describe('Validation Tests', () => {
         )
       );
     });
+
+    it('Test that minLength and maxLength count code points', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, {
+        type: 'object',
+        properties: {
+          name: { type: 'string', maxLength: 3 },
+          icon: { type: 'string', minLength: 2 },
+        },
+      });
+      const result = await parseSetup('name: "a\\U0001F44Db"\nicon: "\\U0001F44D"');
+      assert.deepStrictEqual(result.map(getDiagnosticMessage), ['String is shorter than the minimum length of 2.']);
+    });
   });
 
   describe('Pattern tests', () => {
@@ -471,11 +512,11 @@ describe('Validation Tests', () => {
       });
       const result = await parseSetup('prop: "tes "');
       assert.equal(result.length, 1);
-      assert.ok(result[0].message.startsWith('String does not match the pattern'));
+      assert.ok(getDiagnosticMessage(result[0]).startsWith('String does not match the pattern'));
       assert.deepEqual(
         result[0],
         createDiagnosticWithData(
-          result[0].message,
+          getDiagnosticMessage(result[0]),
           0,
           6,
           0,
@@ -497,6 +538,18 @@ describe('Validation Tests', () => {
       });
       const result = await parseSetup('tesT: true');
       assert.equal(result.length, 0);
+    });
+    it('Test that patternProperties apply to keys matched by properties or an earlier pattern', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, {
+        type: 'object',
+        properties: { port: { type: 'integer' } },
+        patternProperties: { '^x_': { type: 'integer' }, '^p|_port$': { minimum: 1024 } },
+      });
+      const result = await parseSetup('port: 80\nx_port: 80');
+      assert.deepStrictEqual(result.map(getDiagnosticMessage), [
+        'Value is below the minimum of 1024.',
+        'Value is below the minimum of 1024.',
+      ]);
     });
     it('Test an invalid Unicode patternProperty', async () => {
       schemaProvider.addSchema(SCHEMA_ID, {
@@ -851,6 +904,18 @@ describe('Validation Tests', () => {
         )
       );
     });
+
+    it('Test that uniqueItems detects duplicate objects and arrays', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, {
+        type: 'object',
+        properties: {
+          objects: { type: 'array', uniqueItems: true },
+          arrays: { type: 'array', uniqueItems: true },
+        },
+      });
+      const result = await parseSetup('objects:\n  - a: 1\n  - a: 1\narrays:\n  - [1, 2]\n  - [1, 2]');
+      assert.deepStrictEqual(result.map(getDiagnosticMessage), ['Array has duplicate items.', 'Array has duplicate items.']);
+    });
   });
 
   describe('Anchor tests', () => {
@@ -1165,7 +1230,7 @@ obj:
       const content = 'ImageId: !FindInMap [AWSRegionArch2AMI, !Ref "AWS::Region", HVM64]';
       const result = await parseSetup(content);
       assert.equal(result.length, 1);
-      assert.ok(result[0].message.includes('Incorrect type. Expected "string".'));
+      assert.ok(getDiagnosticMessage(result[0]).includes('Incorrect type. Expected "string".'));
     });
   });
 
@@ -1769,10 +1834,8 @@ spec:
       schemaProvider.deleteSchema(sharedSchemaId);
     });
     it('should distinguish types in error "Incorrect type (Expected "type1 | type2 | type3")"', async () => {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const schema = require(path.join(__dirname, './fixtures/testMultipleSimilarSchema.json'));
-      schemaProvider.addSchemaWithUri(SCHEMA_ID, 'file:///sharedSchema.json', schema.sharedSchema);
-      schemaProvider.addSchema(SCHEMA_ID, schema.schema);
+      schemaProvider.addSchemaWithUri(SCHEMA_ID, 'file:///sharedSchema.json', multipleSimilarSchemas.sharedSchema);
+      schemaProvider.addSchema(SCHEMA_ID, multipleSimilarSchemas.schema);
       const content = 'test_anyOf_objects:\n  ';
       const result = await parseSetup(content);
 
@@ -1785,11 +1848,8 @@ spec:
       ]);
     });
     it('should combine types in "Incorrect type error"', async () => {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const schema = require(path.join(__dirname, './fixtures/testMultipleSimilarSchema.json'));
-
-      schemaProvider.addSchemaWithUri(SCHEMA_ID, 'file:///sharedSchema.json', schema.sharedSchema);
-      schemaProvider.addSchema(SCHEMA_ID, schema.schema);
+      schemaProvider.addSchemaWithUri(SCHEMA_ID, 'file:///sharedSchema.json', multipleSimilarSchemas.sharedSchema);
+      schemaProvider.addSchema(SCHEMA_ID, multipleSimilarSchemas.schema);
       const content = 'test_anyOf_objects:\n  propA:';
       const result = await parseSetup(content);
 
@@ -1798,11 +1858,8 @@ spec:
       assert.strictEqual(result[2].source, 'yaml-schema: file:///sharedSchema.json | file:///default_schema_id.yaml');
     });
     it('should combine const value', async () => {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const schema = require(path.join(__dirname, './fixtures/testMultipleSimilarSchema.json'));
-
-      schemaProvider.addSchemaWithUri(SCHEMA_ID, 'file:///sharedSchema.json', schema.sharedSchema);
-      schemaProvider.addSchema(SCHEMA_ID, schema.schema);
+      schemaProvider.addSchemaWithUri(SCHEMA_ID, 'file:///sharedSchema.json', multipleSimilarSchemas.sharedSchema);
+      schemaProvider.addSchema(SCHEMA_ID, multipleSimilarSchemas.schema);
       const content = 'test_anyOf_objects:\n  constA:';
       const result = await parseSetup(content);
 
@@ -1811,11 +1868,8 @@ spec:
       assert.strictEqual(result[3].source, 'yaml-schema: file:///sharedSchema.json | file:///default_schema_id.yaml');
     });
     it('should distinguish types in error: "Missing property from multiple schemas"', async () => {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const schema = require(path.join(__dirname, './fixtures/testMultipleSimilarSchema.json'));
-
-      schemaProvider.addSchemaWithUri(sharedSchemaId, 'file:///sharedSchema.json', schema.sharedSchema);
-      schemaProvider.addSchema(SCHEMA_ID, schema.schema);
+      schemaProvider.addSchemaWithUri(sharedSchemaId, 'file:///sharedSchema.json', multipleSimilarSchemas.sharedSchema);
+      schemaProvider.addSchema(SCHEMA_ID, multipleSimilarSchemas.schema);
       const content = 'test_anyOf_objects:\n  someProp:';
       const result = await parseSetup(content);
 
@@ -2148,7 +2202,7 @@ spec:
 x: A
 `;
         const result = await parseSetup(yaml, 'file:///root.schema.json');
-        expect(result.some((d) => /Problems loading reference/i.test(d.message))).to.eq(false);
+        expect(result.some((d) => /Problems loading reference/i.test(getDiagnosticMessage(d)))).to.eq(false);
         expect(result).to.have.length(1);
         expect(result[0].message).to.include('String is shorter than the minimum length of 2.');
       });
@@ -2177,7 +2231,7 @@ x: A
 x: A
 `;
         const result = await parseSetup(yaml, 'file:///nested-base.schema.json');
-        expect(result.some((d) => /Problems loading reference/i.test(d.message))).to.eq(false);
+        expect(result.some((d) => /Problems loading reference/i.test(getDiagnosticMessage(d)))).to.eq(false);
         expect(result).to.have.length(1);
         expect(result[0].message).to.include('String is shorter than the minimum length of 2.');
       });
@@ -2208,7 +2262,7 @@ x: A
 x: A
 `;
         const result = await parseSetup(yaml, 'file:///embedded-resource.schema.json');
-        expect(result.some((d) => /Problems loading reference/i.test(d.message))).to.eq(false);
+        expect(result.some((d) => /Problems loading reference/i.test(getDiagnosticMessage(d)))).to.eq(false);
         expect(result).to.have.length(1);
         expect(result[0].message).to.include('String is shorter than the minimum length of 2.');
       });
@@ -2233,7 +2287,7 @@ x: A
 pkg: 123
 `;
         const result = await parseSetup(yaml, 'file:///baseuri-ok.schema.json');
-        expect(result.some((d) => /Problems loading reference/i.test(d.message))).to.eq(false);
+        expect(result.some((d) => /Problems loading reference/i.test(getDiagnosticMessage(d)))).to.eq(false);
         expect(result[0].message).to.include('Incorrect type.');
       });
 
@@ -2252,7 +2306,11 @@ pkg: 123
 `;
         const result = await parseSetup(yaml, 'file:///baseuri-fail.schema.json');
         expect(result).to.not.be.empty;
-        expect(result.some((d) => /Problems loading reference/i.test(d.message) && /No content/i.test(d.message))).to.eq(true);
+        expect(
+          result.some(
+            (d) => /Problems loading reference/i.test(getDiagnosticMessage(d)) && /No content/i.test(getDiagnosticMessage(d))
+          )
+        ).to.eq(true);
       });
 
       it('root $id ending in the loaded schema filename should not break embedded resource refs', async () => {
@@ -2286,7 +2344,7 @@ option:
   suboption: 1
 `;
         const result = await parseSetup(yaml, 'file:///validated.yaml');
-        expect(result.some((d) => /\$ref '\/\$defs\/sub_options'/.test(d.message))).to.eq(false);
+        expect(result.some((d) => /\$ref '\/\$defs\/sub_options'/.test(getDiagnosticMessage(d)))).to.eq(false);
         expect(result).to.have.length(1);
         expect(result[0].message).to.include('Incorrect type. Expected "string".');
       });
@@ -2326,8 +2384,8 @@ option:
   suboption: 1
 `;
         const result = await parseSetup(yaml, 'file:///validated-local-sibling.yaml');
-        expect(result.some((d) => /Problems loading reference/i.test(d.message))).to.eq(false);
-        expect(result.some((d) => /\$ref '\/\$defs\/sub_options'/.test(d.message))).to.eq(false);
+        expect(result.some((d) => /Problems loading reference/i.test(getDiagnosticMessage(d)))).to.eq(false);
+        expect(result.some((d) => /\$ref '\/\$defs\/sub_options'/.test(getDiagnosticMessage(d)))).to.eq(false);
         expect(result).to.have.length(1);
         expect(result[0].message).to.include('Incorrect type. Expected "string".');
       });
@@ -2365,7 +2423,7 @@ option:
 option: local
 `;
         const result = await parseSetup(yaml, 'file:///validated-embedded-precedence.yaml');
-        expect(result.some((d) => /Problems loading reference/i.test(d.message))).to.eq(false);
+        expect(result.some((d) => /Problems loading reference/i.test(getDiagnosticMessage(d)))).to.eq(false);
         expect(result).to.have.length(1);
         expect(result[0].message).to.include('embedded');
       });
@@ -2561,12 +2619,13 @@ option: local
         },
       };
       schemaProvider.addSchema(SCHEMA_ID, schema);
-      const content = `- 10.15.12.500`;
-      const result = await parseSetup(content);
-      expect(result).to.be.not.empty;
+      for (const value of ['10.15.12.500', '1:2', '2001:db8::1::2', '::ffff:192.168.0.01', '::1\t', '::1]/path']) {
+        const content = `- ${JSON.stringify(value)}`;
+        const result = await parseSetup(content);
+        expect(result, content).to.have.lengthOf(1);
+        assert.deepStrictEqual(result[0].message, 'String does not match IPv6 format.');
+      }
       expect(telemetry.messages).to.be.empty;
-      expect(result.length).to.eq(1);
-      assert.deepStrictEqual(result[0].message, 'String does not match IPv6 format.');
     });
 
     it('schema should validate ipv6 format - Positive Case', async () => {
@@ -2578,7 +2637,7 @@ option: local
         },
       };
       schemaProvider.addSchema(SCHEMA_ID, schema);
-      const content = `- 2001:0db8:85a3:0000:0000:8a2e:0370:7334\n- 2001:0db8:85a3:0000:0000:8a2e:0370:7334\n- FEDC:BA98:7654:3210:FEDC:BA98:7654:3210\n- 1080::8:800:200C:417A\n- FF01::101\n- ::1`;
+      const content = `- 2001:0db8:85a3:0000:0000:8a2e:0370:7334\n- FEDC:BA98:7654:3210:FEDC:BA98:7654:3210\n- 1080::8:800:200C:417A\n- FF01::101\n- ::1\n- ::ffff:192.0.2.1`;
       const result = await parseSetup(content);
       expect(result).to.be.empty;
       expect(telemetry.messages).to.be.empty;
@@ -2766,6 +2825,32 @@ option: local
     });
   });
 
+  describe('uniqueItems', () => {
+    const uniqueItemsSchema: JSONSchema = {
+      type: 'object',
+      properties: { a: { type: 'array', uniqueItems: true } },
+    };
+
+    it('reports objects with the same properties in a different order as duplicates', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, uniqueItemsSchema);
+      const result = await parseSetup('a: [{x: 1, y: 2}, {y: 2, x: 1}]');
+      expect(result).to.have.length(1);
+      expect(result[0].message).to.equal('Array has duplicate items.');
+    });
+
+    it('accepts items that differ only in type', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, uniqueItemsSchema);
+      const result = await parseSetup('a: [1, "1"]');
+      expect(result).to.be.empty;
+    });
+
+    it('does not report a single NaN item as a duplicate of itself', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, uniqueItemsSchema);
+      const result = await parseSetup('a: [.nan]');
+      expect(result).to.be.empty;
+    });
+  });
+
   describe('Schema meta-validation', () => {
     it('should handle not valid schema object', async () => {
       const schema = 'Foo';
@@ -2781,6 +2866,50 @@ option: local
     });
 
     const content = '6';
+
+    for (const draft of ['draft-04', 'draft-07']) {
+      it(`${draft}: rejects enum entries with identical object values`, async () => {
+        schemaProvider.addSchema(SCHEMA_ID, {
+          $schema: `http://json-schema.org/${draft}/schema#`,
+          enum: [
+            { name: 'x', enabled: true },
+            { enabled: true, name: 'x' },
+          ],
+        });
+        const result = await parseSetup(content);
+        expect(result).to.have.length(1);
+        expect(result[0].message).to.include('/enum : Array has duplicate items.');
+      });
+    }
+
+    it('treats a "<<" property name as a plain property, not a YAML merge key', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, {
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        properties: { '<<': { type: 'string' } },
+      });
+      const result = await parseSetup(content);
+      expect(result).to.be.empty;
+    });
+
+    it('does not assert format keywords from the meta-schema', async () => {
+      // "" is a valid uri-reference, but the format check would reject it.
+      schemaProvider.addSchema(SCHEMA_ID, {
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        $id: '',
+      });
+      const result = await parseSetup(content);
+      expect(result).to.be.empty;
+    });
+
+    it('2020-12: reports an error repeated by each vocabulary only once', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, {
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        items: [{}],
+      } as unknown as JSONSchema);
+      const result = await parseSetup(content);
+      expect(result).to.have.length(1);
+      expect((result[0].message as string).split('/items : ')).to.have.length(2);
+    });
 
     it('draft-04: exclusiveMinimum must be boolean', async () => {
       const schema = {
@@ -3031,6 +3160,43 @@ option: local
     schemaProvider.addSchemaWithUri(SCHEMA_ID, secondaryUri, secondarySchema);
 
     const content = `# yaml-language-server: $schema=${primaryUri}\nmode: stage`;
+    const result = await parseSetup(content);
+    expect(result).to.have.length(1);
+    expect(result[0].message).to.include('Value is not accepted. Valid values');
+  });
+
+  it('resolves explicit remote $ref instead of same-named local sibling when local schema has no matching $id', async () => {
+    const editorUri = 'file:///workspace/values.editor.schema.json';
+    const localValuesUri = 'file:///workspace/values.schema.json';
+    const remoteUri = 'https://example.com/charts/flux-operator/values.schema.json';
+
+    const editorSchema: JSONSchema = {
+      $schema: 'https://json-schema.org/draft-07/schema#',
+      type: 'object',
+      properties: {
+        fluxOperator: { $ref: remoteUri },
+      },
+    };
+    const localValuesSchema: JSONSchema = {
+      type: 'object',
+      properties: {
+        name: { type: 'integer' },
+      },
+      additionalProperties: false,
+    };
+    const remoteSchema: JSONSchema = {
+      type: 'object',
+      properties: {
+        logLevel: { type: 'string', enum: ['debug', 'info', 'error'] },
+      },
+      additionalProperties: false,
+    };
+
+    schemaProvider.addSchemaWithUri(SCHEMA_ID, editorUri, editorSchema);
+    schemaProvider.addSchemaWithUri(SCHEMA_ID, localValuesUri, localValuesSchema);
+    schemaProvider.addSchemaWithUri(SCHEMA_ID, remoteUri, remoteSchema);
+
+    const content = `# yaml-language-server: $schema=${editorUri}\nfluxOperator:\n  logLevel: verbose`;
     const result = await parseSetup(content);
     expect(result).to.have.length(1);
     expect(result[0].message).to.include('Value is not accepted. Valid values');
