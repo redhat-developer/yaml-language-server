@@ -110,7 +110,6 @@ describe('Kubernetes Integration Tests', () => {
         });
       });
     });
-
   });
 
   describe('yamlCompletion with kubernetes', function () {
