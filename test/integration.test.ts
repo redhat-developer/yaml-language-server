@@ -110,57 +110,6 @@ describe('Kubernetes Integration Tests', () => {
         });
       });
     });
-
-    /**
-     * Removed these tests because the schema pulled in from
-     * https://github.com/redhat-developer/yaml-language-server/pull/108
-     * No longer has those types of validation
-     */
-    // describe('Test that validation DOES throw errors', function () {
-    //     it('Error when theres no value for a node', async () => {
-    //         const content = 'apiVersion:';
-    //         const result = await parseSetup(content);
-    //         assert.notEqual(result.length, 0);
-    //     });
-
-    //     it('Error on incorrect value type (number)', async () => {
-    //         const content = 'apiVersion: 1000';
-    //         const result = await parseSetup(content);
-    //         assert.notEqual(result.length, 0);
-    //     });
-
-    //     it('Error on incorrect value type (boolean)', async () => {
-    //         const content = 'apiVersion: False';
-    //         const result = await parseSetup(content);
-    //         assert.notEqual(result.length, 0);
-    //     });
-
-    //     it('Error on incorrect value type (string)', async () => {
-    //         const content = 'isNonResourceURL: hello_world';
-    //         const result = await parseSetup(content);
-    //         assert.notEqual(result.length, 0);
-    //     });
-
-    //     it('Error on incorrect value type (object)', async () => {
-    //         const content = 'apiVersion: v1\nkind: Pod\nmetadata:\n  name: False';
-    //         const result = await parseSetup(content);
-    //         assert.notEqual(result.length, 0);
-    //     });
-
-    //     it('Error on incorrect value type in multiple yaml documents', async () => {
-    //         const content = '---\napiVersion: v1\n...\n---\napiVersion: False\n...';
-    //         const result = await parseSetup(content);
-    //         assert.notEqual(result.length, 0);
-    //     });
-
-    //     it('Property error message should be \"Property unknown_node is not allowed.\" when property is not allowed ', async () => {
-    //         const content = 'unknown_node: test';
-    //         const result = await parseSetup(content);
-    //         assert.equal(result.length, 1);
-    //         assert.equal(result[0].message, 'Property unknown_node is not allowed.');
-    //     });
-
-    // });
   });
 
   describe('yamlCompletion with kubernetes', function () {

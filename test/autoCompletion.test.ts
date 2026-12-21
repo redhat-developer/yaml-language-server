@@ -2734,7 +2734,7 @@ describe('Auto Completion Tests', () => {
       assert.equal(result.items[0].insertText, ' obj1:\n    ');
     });
 
-    it('Simple array object completion without "-" befor array empty item', async () => {
+    it('Simple array object completion without "-" before array empty item', async () => {
       schemaProvider.addSchema(SCHEMA_ID, arrayCompletionSchema);
       const content = 'test_simpleArrayObject:\n  |\n|  -'; // len: 30, pos: 26
       const result = await parseSetup(content);
@@ -2980,7 +2980,7 @@ describe('Auto Completion Tests', () => {
         createExpectedCompletion('options', 'options:\n    description: ', 0, 2, 0, 2, 10, 2, { documentation: '' })
       );
     });
-    it('Should not agregate suggested text from different schemas', async () => {
+    it('Should not aggregate suggested text from different schemas', async () => {
       const schema = {
         definitions: { obj1, obj2 },
         anyOf: [
