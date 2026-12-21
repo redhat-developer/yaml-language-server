@@ -226,14 +226,14 @@ export class LanguageHandlers {
       return;
     }
 
-    const capabilities = this.yamlSettings.capabilities.textDocument.foldingRange;
-    const rangeLimit = this.yamlSettings.maxItemsComputed || capabilities.rangeLimit;
+    const capabilities = this.yamlSettings.capabilities?.textDocument?.foldingRange;
+    const rangeLimit = this.yamlSettings.maxItemsComputed || capabilities?.rangeLimit;
     const onRangeLimitExceeded = this.onResultLimitExceeded(textDocument.uri, rangeLimit, 'folding ranges');
 
     const context = {
       rangeLimit,
       onRangeLimitExceeded,
-      lineFoldingOnly: capabilities.lineFoldingOnly,
+      lineFoldingOnly: capabilities?.lineFoldingOnly,
     };
 
     return this.languageService.getFoldingRanges(textDocument, context);
