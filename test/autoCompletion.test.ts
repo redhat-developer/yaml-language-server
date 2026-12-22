@@ -11,12 +11,13 @@ import assert from 'assert';
 import * as path from 'path';
 import { createExpectedCompletion } from './utils/verifyError.js';
 import { ServiceSetup } from './utils/serviceSetup.js';
-import type { CompletionList, MarkupContent } from 'vscode-languageserver-types';
+import type { CompletionItem, CompletionList, MarkupContent } from 'vscode-languageserver-types';
 import { CompletionItemKind, InsertTextFormat, MarkupKind, Position } from 'vscode-languageserver-types';
 import { expect } from 'chai';
 import type { SettingsState } from '../src/yamlSettings.js';
 import { TextDocumentTestManager } from '../src/yamlSettings.js';
 import type { LanguageService } from '../src/index.js';
+import type { JSONSchema } from '../src/languageservice/jsonSchema.js';
 import type { LanguageHandlers } from '../src/languageserver/handlers/languageHandlers.js';
 
 import requiredPropertiesSchema from './fixtures/testRequiredProperties.json' with { type: 'json' };
@@ -3097,6 +3098,61 @@ describe('Auto Completion Tests', () => {
           },
         })
       );
+    });
+    describe('snippet syntax in default values', () => {
+      async function completeProperty(propertySchema: JSONSchema): Promise<CompletionItem> {
+        schemaProvider.addSchema(SCHEMA_ID, { type: 'object', properties: { prop: propertySchema } });
+        const result = await parseSetup('', 0);
+        const item = result.items.find((i) => i.label === 'prop');
+        assert.ok(item);
+        return item;
+      }
+
+      it('should escape an optional string default of an object property', async () => {
+        const item = await completeProperty({
+          type: 'object',
+          properties: { file: { type: 'string', default: '{name}.log' } },
+        });
+        assert.equal(item.insertText, 'prop:\n  file: ${1:"{name\\}.log"}');
+      });
+
+      it('should escape a required string default of an object property', async () => {
+        const item = await completeProperty({
+          type: 'object',
+          properties: { file: { type: 'string', default: '{name}.log' } },
+          required: ['file'],
+        });
+        assert.equal(item.insertText, 'prop:\n  file: ${1:"{name\\}.log"}');
+      });
+
+      it('should escape a dollar sign in a string default of an object property', async () => {
+        const item = await completeProperty({
+          type: 'object',
+          properties: { file: { type: 'string', default: 'a$1b' } },
+        });
+        assert.equal(item.insertText, 'prop:\n  file: ${1:a\\$1b}');
+      });
+
+      it('should escape the items of an array default', async () => {
+        const item = await completeProperty({ type: 'array', items: { type: 'string' }, default: ['a{b}c', 'a$1b'] });
+        assert.equal(item.insertText, 'prop:\n  - ${1:a{b\\}c}\n  - ${2:a\\$1b}');
+      });
+
+      it('should show the unescaped defaults in the documentation', async () => {
+        schemaProvider.addSchema(SCHEMA_ID, {
+          type: 'object',
+          properties: {
+            prop: {
+              type: 'object',
+              properties: { file: { type: 'string', default: '{name}.log' }, other: { type: 'string', default: 'a$1b' } },
+            },
+          },
+          required: ['prop'],
+        });
+        const result = await parseSetup('', 0);
+        const parent = result.items.find((i) => i.label === 'object');
+        assert.equal((parent.documentation as MarkupContent).value, '```yaml\nprop:\n  file: "{name}.log"\n  other: a$1b\n```');
+      });
     });
     describe('Select parent skeleton first', () => {
       beforeEach(() => {

@@ -731,7 +731,7 @@ export class YamlCompletion {
           completionItem.textEdit.newText = completionItem.insertText;
         }
         // remove $x or use {$x:value} in documentation
-        const mdText = insertText.replace(/\${[0-9]+[:|](.*)}/g, (s, arg) => arg).replace(/\$([0-9]+)/g, '');
+        const mdText = this.getPlainTextForSnippet(insertText);
 
         const originalDocumentation = completionItem.documentation ? [completionItem.documentation, '', '----', ''] : [];
         completionItem.documentation = {
@@ -1243,7 +1243,7 @@ export class YamlCompletion {
               if (type === 'string' && typeof value === 'string') {
                 value = toYamlStringScalar(value);
               }
-              insertText += `${indent}${key}: \${${insertIndex++}:${value}}\n`;
+              insertText += `${indent}${key}: \${${insertIndex++}:${this.getInsertTextForPlainText(String(value))}}\n`;
             } else {
               insertText += `${indent}${key}: $${insertIndex++}\n`;
             }
@@ -1291,7 +1291,7 @@ export class YamlCompletion {
           case 'string': {
             const value =
               typeof propertySchema.default === 'string' ? toYamlStringScalar(propertySchema.default) : propertySchema.default;
-            insertText += `${indent}${key}: \${${insertIndex++}:${value}}\n`;
+            insertText += `${indent}${key}: \${${insertIndex++}:${this.getInsertTextForPlainText(String(value))}}\n`;
             break;
           }
           case 'array':
@@ -1376,6 +1376,13 @@ export class YamlCompletion {
     return text.replace(/\\(?=[$}\\])/g, '\\\\').replace(/[$}]/g, '\\$&');
   }
 
+  /**
+   * Resolve placeholders to their values, drop tab stops and unescape the remaining text
+   */
+  private getPlainTextForSnippet(snippet: string): string {
+    return snippet.replace(/\${[0-9]+[:|](.*)}/g, (s, arg) => arg).replace(/\\([$}\\])|\$[0-9]+/g, (s, escaped) => escaped ?? '');
+  }
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private getInsertTextForValue(value: any, separatorAfter: string, type: string | string[]): string {
     if (value === null) {
@@ -1406,7 +1413,7 @@ export class YamlCompletion {
     if (Array.isArray(value)) {
       let insertText = '\n';
       for (const arrValue of value) {
-        insertText += `${indent}- \${${navOrder.index++}:${arrValue}}\n`;
+        insertText += `${indent}- \${${navOrder.index++}:${this.getInsertTextForPlainText(String(arrValue))}}\n`;
       }
       return insertText;
     } else if (typeof value === 'object') {
@@ -1724,11 +1731,7 @@ export class YamlCompletion {
   private getDocumentationWithMarkdownText(documentation: string, insertText: string): string | MarkupContent {
     let res: string | MarkupContent = documentation;
     if (this.doesSupportMarkdown()) {
-      insertText = insertText
-        .replace(/\${[0-9]+[:|](.*)}/g, (s, arg) => {
-          return arg;
-        })
-        .replace(/\$([0-9]+)/g, '');
+      insertText = this.getPlainTextForSnippet(insertText);
       res = this.fromMarkup(`${documentation}\n \`\`\`\n${insertText}\n\`\`\``) as MarkupContent;
     }
     return res;
