@@ -139,6 +139,28 @@ function isValidDate(value: string): boolean {
   return day !== 31 || ![4, 6, 9, 11].includes(month);
 }
 
+function isValidDateTime(value: string): boolean {
+  if (value[10]?.toUpperCase() !== 'T' || !isValidDate(value.slice(0, 10))) {
+    return false;
+  }
+
+  const time = timePattern.exec(value.slice(11));
+  if (!time) {
+    return false;
+  }
+
+  const [, hour, minute, second, , , offsetSign, offsetHour, offsetMinute] = time;
+  if (second !== '60') {
+    return true;
+  }
+
+  // A leap second is only ever added at the end of a UTC day, as 23:59:60Z.
+  const minutesPerDay = 24 * 60;
+  const offset = offsetSign ? Number(`${offsetSign}1`) * (Number(offsetHour) * 60 + Number(offsetMinute)) : 0;
+  const utcMinute = Number(hour) * 60 + Number(minute) - offset;
+  return (utcMinute + minutesPerDay) % minutesPerDay === minutesPerDay - 1;
+}
+
 export const formats: Record<string, { errorMessage: string; validator: { test(value: string): boolean } }> = {
   'color-hex': {
     errorMessage: l10n.t('Invalid color format. Use #RGB, #RGBA, #RRGGBB or #RRGGBBAA.'),
@@ -146,11 +168,7 @@ export const formats: Record<string, { errorMessage: string; validator: { test(v
   },
   'date-time': {
     errorMessage: l10n.t('String is not a RFC3339 date-time.'),
-    validator: {
-      test(value) {
-        return value[10]?.toUpperCase() === 'T' && isValidDate(value.slice(0, 10)) && timePattern.test(value.slice(11));
-      },
-    },
+    validator: { test: isValidDateTime },
   },
   date: {
     errorMessage: l10n.t('String is not a RFC3339 date.'),

@@ -2626,6 +2626,24 @@ option: local
       });
     }
 
+    it('schema should only accept a date-time leap second at the end of a UTC day', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, { type: 'string', format: 'date-time' });
+      for (const value of [
+        '1998-12-31T23:59:60Z',
+        '1998-12-31T15:59:60.123-08:00',
+        '1999-01-01T00:29:60+00:30',
+        '1999-01-01T23:58:60+23:59',
+      ]) {
+        expect(await parseSetup(`"${value}"`), value).to.be.empty;
+      }
+      for (const value of ['1998-12-31T23:58:60Z', '1998-12-31T22:59:60Z', '1998-12-31T23:59:60-08:00']) {
+        const result = await parseSetup(`"${value}"`);
+        expect(result, value).to.have.lengthOf(1);
+        assert.deepStrictEqual(result[0].message, 'String is not a RFC3339 date-time.');
+      }
+      expect(telemetry.messages).to.be.empty;
+    });
+
     it('schema should validate ipv6 format - Negative Case', async () => {
       const schema = {
         type: 'array',
