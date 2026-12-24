@@ -139,6 +139,36 @@ function isValidDate(value: string): boolean {
   return day !== 31 || ![4, 6, 9, 11].includes(month);
 }
 
+// The UTC days that ended with a leap second, from https://data.iana.org/time-zones/data/leap-seconds.list
+const leapSecondDays = new Set([
+  ...['1972-06-30', '1981-06-30', '1982-06-30', '1983-06-30', '1985-06-30', '1992-06-30', '1993-06-30', '1994-06-30'],
+  ...['1997-06-30', '2012-06-30', '2015-06-30'],
+  ...['1972-12-31', '1973-12-31', '1974-12-31', '1975-12-31', '1976-12-31', '1977-12-31', '1978-12-31', '1979-12-31'],
+  ...['1987-12-31', '1989-12-31', '1990-12-31', '1995-12-31', '1998-12-31', '2005-12-31', '2008-12-31', '2016-12-31'],
+]);
+
+function isValidDateTime(value: string): boolean {
+  if (value[10]?.toUpperCase() !== 'T' || !isValidDate(value.slice(0, 10))) {
+    return false;
+  }
+
+  const time = timePattern.exec(value.slice(11));
+  if (!time) {
+    return false;
+  }
+
+  const [, hour, minute, second, , , offsetSign, offsetHour, offsetMinute] = time;
+  if (second !== '60') {
+    return true;
+  }
+
+  // A leap second is added at the end of a UTC day, as 23:59:60Z.
+  const offset = offsetSign ? Number(`${offsetSign}1`) * (Number(offsetHour) * 60 + Number(offsetMinute)) : 0;
+  const localMinute = Date.parse(`${value.slice(0, 10)}T${hour}:${minute}:00Z`);
+  const [utcDay, utcTime] = new Date(localMinute - offset * 60_000).toISOString().split('T');
+  return utcTime.startsWith('23:59') && leapSecondDays.has(utcDay);
+}
+
 export const formats: Record<string, { errorMessage: string; validator: { test(value: string): boolean } }> = {
   'color-hex': {
     errorMessage: l10n.t('Invalid color format. Use #RGB, #RGBA, #RRGGBB or #RRGGBBAA.'),
@@ -146,11 +176,7 @@ export const formats: Record<string, { errorMessage: string; validator: { test(v
   },
   'date-time': {
     errorMessage: l10n.t('String is not a RFC3339 date-time.'),
-    validator: {
-      test(value) {
-        return value[10]?.toUpperCase() === 'T' && isValidDate(value.slice(0, 10)) && timePattern.test(value.slice(11));
-      },
-    },
+    validator: { test: isValidDateTime },
   },
   date: {
     errorMessage: l10n.t('String is not a RFC3339 date.'),

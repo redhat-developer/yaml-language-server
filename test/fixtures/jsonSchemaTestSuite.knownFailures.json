@@ -1,8 +1,6 @@
 {
   "draft-04": {
     "json": [
-      "format-date-time.json | validation of date-time strings | an invalid date-time with leap second on a wrong minute, UTC",
-      "format-date-time.json | validation of date-time strings | an invalid date-time with leap second on a wrong hour, UTC",
       "format-email.json | validation of e-mail addresses | an IPv6-address-literal after the @ is valid",
       "format-email.json | validation of e-mail addresses | a domain that looks like an IPv4 address without brackets is valid",
       "format-email.json | validation of e-mail addresses | an empty quoted string in the local part is valid",
@@ -45,8 +43,6 @@
       "multipleOf.json | multipleOf instance much smaller than the divisor | 1e-20 is not a multiple of 1"
     ],
     "yaml": [
-      "format-date-time.json | validation of date-time strings | an invalid date-time with leap second on a wrong minute, UTC",
-      "format-date-time.json | validation of date-time strings | an invalid date-time with leap second on a wrong hour, UTC",
       "format-email.json | validation of e-mail addresses | an IPv6-address-literal after the @ is valid",
       "format-email.json | validation of e-mail addresses | a domain that looks like an IPv4 address without brackets is valid",
       "format-email.json | validation of e-mail addresses | an empty quoted string in the local part is valid",
@@ -91,8 +87,6 @@
   },
   "draft-07": {
     "json": [
-      "format-date-time.json | validation of date-time strings | an invalid date-time with leap second on a wrong minute, UTC",
-      "format-date-time.json | validation of date-time strings | an invalid date-time with leap second on a wrong hour, UTC",
       "format-email.json | validation of e-mail addresses | an IPv6-address-literal after the @ is valid",
       "format-email.json | validation of e-mail addresses | a domain that looks like an IPv4 address without brackets is valid",
       "format-email.json | validation of e-mail addresses | an empty quoted string in the local part is valid",
@@ -150,8 +144,6 @@
       "multipleOf.json | multipleOf instance much smaller than the divisor | 1e-20 is not a multiple of 1"
     ],
     "yaml": [
-      "format-date-time.json | validation of date-time strings | an invalid date-time with leap second on a wrong minute, UTC",
-      "format-date-time.json | validation of date-time strings | an invalid date-time with leap second on a wrong hour, UTC",
       "format-email.json | validation of e-mail addresses | an IPv6-address-literal after the @ is valid",
       "format-email.json | validation of e-mail addresses | a domain that looks like an IPv4 address without brackets is valid",
       "format-email.json | validation of e-mail addresses | an empty quoted string in the local part is valid",
@@ -211,8 +203,6 @@
   },
   "2019-09": {
     "json": [
-      "format-date-time.json | validation of date-time strings | an invalid date-time with leap second on a wrong minute, UTC",
-      "format-date-time.json | validation of date-time strings | an invalid date-time with leap second on a wrong hour, UTC",
       "format-email.json | validation of e-mail addresses | an IPv6-address-literal after the @ is valid",
       "format-email.json | validation of e-mail addresses | a domain that looks like an IPv4 address without brackets is valid",
       "format-email.json | validation of e-mail addresses | an empty quoted string in the local part is valid",
@@ -270,8 +260,6 @@
       "vocabulary.json | schema that uses custom metaschema with no validation vocabulary (recursive anchor) | no validation: invalid number, but it still validates"
     ],
     "yaml": [
-      "format-date-time.json | validation of date-time strings | an invalid date-time with leap second on a wrong minute, UTC",
-      "format-date-time.json | validation of date-time strings | an invalid date-time with leap second on a wrong hour, UTC",
       "format-email.json | validation of e-mail addresses | an IPv6-address-literal after the @ is valid",
       "format-email.json | validation of e-mail addresses | a domain that looks like an IPv4 address without brackets is valid",
       "format-email.json | validation of e-mail addresses | an empty quoted string in the local part is valid",
@@ -333,8 +321,6 @@
   },
   "2020-12": {
     "json": [
-      "format-date-time.json | validation of date-time strings | an invalid date-time with leap second on a wrong minute, UTC",
-      "format-date-time.json | validation of date-time strings | an invalid date-time with leap second on a wrong hour, UTC",
       "format-email.json | validation of e-mail addresses | an IPv6-address-literal after the @ is valid",
       "format-email.json | validation of e-mail addresses | a domain that looks like an IPv4 address without brackets is valid",
       "format-email.json | validation of e-mail addresses | an empty quoted string in the local part is valid",
@@ -397,8 +383,6 @@
       "vocabulary.json | schema that uses custom metaschema with no validation vocabulary | no validation: invalid number, but it still validates"
     ],
     "yaml": [
-      "format-date-time.json | validation of date-time strings | an invalid date-time with leap second on a wrong minute, UTC",
-      "format-date-time.json | validation of date-time strings | an invalid date-time with leap second on a wrong hour, UTC",
       "format-email.json | validation of e-mail addresses | an IPv6-address-literal after the @ is valid",
       "format-email.json | validation of e-mail addresses | a domain that looks like an IPv4 address without brackets is valid",
       "format-email.json | validation of e-mail addresses | an empty quoted string in the local part is valid",
