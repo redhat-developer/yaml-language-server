@@ -1,4 +1,4 @@
-import type { WorkspaceFolder } from 'vscode-languageserver-protocol';
+import type { WorkspaceFolder } from 'vscode-languageserver';
 import { URI } from 'vscode-uri';
 import * as path from 'path';
 import type { Telemetry } from '../telemetry.js';

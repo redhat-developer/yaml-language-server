@@ -3,8 +3,10 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import type { CancellationToken, Connection, Disposable } from 'vscode-languageserver';
 import type {
+  CancellationToken,
+  Connection,
+  Disposable,
   CodeActionParams,
   DidChangeWatchedFilesParams,
   DocumentFormattingParams,
@@ -18,7 +20,7 @@ import type {
   DefinitionParams,
   PrepareRenameParams,
   RenameParams,
-} from 'vscode-languageserver-protocol';
+} from 'vscode-languageserver';
 import type {
   CodeAction,
   CodeLens,

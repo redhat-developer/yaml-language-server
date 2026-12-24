@@ -45,6 +45,14 @@ export default defineConfig(
       'prettier/prettier': 'error',
     },
   },
+  // the published package only ships `dependencies`, so runtime code must not
+  // rely on packages that are only reachable through hoisting
+  {
+    files: ['src/**/*.ts'],
+    rules: {
+      'import-x/no-extraneous-dependencies': ['error', { devDependencies: false, peerDependencies: false, includeTypes: true }],
+    },
+  },
   // chai assertions are sometimes expressions
   {
     files: ['**/*.test.ts'],

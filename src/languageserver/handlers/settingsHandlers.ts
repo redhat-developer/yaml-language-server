@@ -5,8 +5,7 @@
 import * as path from 'path';
 import requestLight from 'request-light';
 import type { Connection } from 'vscode-languageserver';
-import { DidChangeConfigurationNotification, DocumentFormattingRequest } from 'vscode-languageserver';
-import { CodeLensRefreshRequest } from 'vscode-languageserver-protocol';
+import { CodeLensRefreshRequest, DidChangeConfigurationNotification, DocumentFormattingRequest } from 'vscode-languageserver';
 import { isRelativePath, relativeToAbsolutePath } from '../../languageservice/utils/paths.js';
 import { checkSchemaURI, EMPTY_SCHEMA_URL, isKubernetes, JSON_SCHEMASTORE_URL } from '../../languageservice/utils/schemaUrls.js';
 import { equals } from '../../languageservice/utils/objects.js';
