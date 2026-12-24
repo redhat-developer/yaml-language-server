@@ -8,7 +8,7 @@ import * as path from 'path';
 import { ErrorCode } from '../jsonLanguageTypes.js';
 import type { Diagnostic, WorkspaceEdit } from 'vscode-languageserver-types';
 import { CodeAction, CodeActionKind, Command, Position, Range, TextEdit } from 'vscode-languageserver-types';
-import type { ClientCapabilities, CodeActionParams } from 'vscode-languageserver-protocol';
+import type { ClientCapabilities, CodeActionParams } from 'vscode-languageserver';
 import type { TextDocument } from 'vscode-languageserver-textdocument';
 
 import type { Scalar, YAMLMap } from 'yaml';

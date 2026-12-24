@@ -15,8 +15,8 @@ import type { Node } from 'yaml';
 import { CST, isAlias, isCollection, isScalar, visit } from 'yaml';
 import type { SingleYAMLDocument } from '../parser/yamlParser07.js';
 import { isCollectionItem } from '../utils/yamlAstUtils.js';
-import type { PrepareRenameParams, RenameParams } from 'vscode-languageserver-protocol';
-import { ResponseError, ErrorCodes } from 'vscode-languageserver-protocol';
+import type { PrepareRenameParams, RenameParams } from 'vscode-languageserver';
+import { ResponseError, ErrorCodes } from 'vscode-languageserver';
 
 interface RenameTarget {
   anchorNode: Node;

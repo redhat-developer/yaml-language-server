@@ -1,4 +1,4 @@
-import type { WorkspaceFolder, WorkspaceFoldersChangeEvent } from 'vscode-languageserver-protocol';
+import type { WorkspaceFolder, WorkspaceFoldersChangeEvent } from 'vscode-languageserver';
 import { join, normalize, sep } from 'path';
 import { URI } from 'vscode-uri';
 

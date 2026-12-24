@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import type { DefinitionParams } from 'vscode-languageserver-protocol';
+import type { DefinitionParams } from 'vscode-languageserver';
 import type { TextDocument } from 'vscode-languageserver-textdocument';
 import type { DefinitionLink } from 'vscode-languageserver-types';
 import { LocationLink, Range } from 'vscode-languageserver-types';
