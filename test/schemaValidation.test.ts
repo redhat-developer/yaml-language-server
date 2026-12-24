@@ -2626,17 +2626,26 @@ option: local
       });
     }
 
-    it('schema should only accept a date-time leap second at the end of a UTC day', async () => {
+    it('schema should only accept a date-time leap second that was added to UTC', async () => {
       schemaProvider.addSchema(SCHEMA_ID, { type: 'string', format: 'date-time' });
       for (const value of [
         '1998-12-31T23:59:60Z',
         '1998-12-31T15:59:60.123-08:00',
         '1999-01-01T00:29:60+00:30',
         '1999-01-01T23:58:60+23:59',
+        '1972-06-30T23:59:60Z',
+        '2016-12-31T23:59:60Z',
       ]) {
         expect(await parseSetup(`"${value}"`), value).to.be.empty;
       }
-      for (const value of ['1998-12-31T23:58:60Z', '1998-12-31T22:59:60Z', '1998-12-31T23:59:60-08:00']) {
+      for (const value of [
+        '1998-12-31T23:58:60Z',
+        '1998-12-31T22:59:60Z',
+        '1998-12-31T23:59:60-08:00',
+        '1999-12-31T23:59:60Z',
+        '2016-06-30T23:59:60Z',
+        '0000-01-01T00:00:60+00:01',
+      ]) {
         const result = await parseSetup(`"${value}"`);
         expect(result, value).to.have.lengthOf(1);
         assert.deepStrictEqual(result[0].message, 'String is not a RFC3339 date-time.');
