@@ -1802,7 +1802,7 @@ spec:
       expect(result.length).to.eq(0);
     });
 
-    it('should not validate empty uri-reference', async () => {
+    it('an empty uri-reference is a valid uri-reference', async () => {
       const schemaWithURIReference = {
         type: 'object',
         properties: {
@@ -1817,8 +1817,7 @@ spec:
       one: ''
       `;
       const result = await parseSetup(content);
-      expect(result.length).to.eq(1);
-      expect(result[0].message).to.eq('String is not a URI: URI expected.');
+      expect(result.length).to.eq(0);
     });
   });
 

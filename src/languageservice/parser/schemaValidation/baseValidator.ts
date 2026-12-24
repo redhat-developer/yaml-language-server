@@ -26,6 +26,7 @@ import { URI } from 'vscode-uri';
 import { Diagnostic, DiagnosticSeverity, Range } from 'vscode-languageserver-types';
 import type { TextDocument } from 'vscode-languageserver-textdocument';
 import { contains, getNodeValue } from '../../utils/astNodeUtils.js';
+import { validateURI } from './uriValidator.js';
 
 export const YAML_SOURCE = 'YAML';
 const YAML_SCHEMA_PREFIX = 'yaml-schema: ';
@@ -139,6 +140,14 @@ function isValidDate(value: string): boolean {
   return day !== 31 || ![4, 6, 9, 11].includes(month);
 }
 
+export function isValidIPV6(value: string): boolean {
+  const lastGroup = value.slice(value.lastIndexOf(':') + 1);
+  // Some browser URL parsers accept leading zeroes in embedded IPv4 octets.
+  const hasPaddedIPv4Octet = lastGroup.includes('.') && /(?:^|\.)0\d/.test(lastGroup);
+  // Filter out URL delimiters and whitespace before parsing the address as a bracketed host.
+  return !hasPaddedIPv4Octet && !/[^0-9a-f:.]/i.test(value) && URL.canParse(`http://[${value}]/`);
+}
+
 export const formats: Record<string, { errorMessage: string; validator: { test(value: string): boolean } }> = {
   'color-hex': {
     errorMessage: l10n.t('Invalid color format. Use #RGB, #RGBA, #RRGGBB or #RRGGBBAA.'),
@@ -172,13 +181,7 @@ export const formats: Record<string, { errorMessage: string; validator: { test(v
   ipv6: {
     errorMessage: l10n.t('String does not match IPv6 format.'),
     validator: {
-      test(value) {
-        const lastGroup = value.slice(value.lastIndexOf(':') + 1);
-        // Some browser URL parsers accept leading zeroes in embedded IPv4 octets.
-        const hasPaddedIPv4Octet = lastGroup.includes('.') && /(?:^|\.)0\d/.test(lastGroup);
-        // Filter out URL delimiters and whitespace before parsing the address as a bracketed host.
-        return !hasPaddedIPv4Octet && !/[^0-9a-f:.]/i.test(value) && URL.canParse(`http://[${value}]/`);
-      },
+      test: isValidIPV6,
     },
   },
 };
@@ -906,19 +909,7 @@ export abstract class BaseValidator {
       switch (schema.format) {
         case 'uri':
         case 'uri-reference': {
-          let errorMessage: string | undefined;
-          if (!value) {
-            errorMessage = l10n.t('URI expected.');
-          } else {
-            try {
-              const uri = URI.parse(value);
-              if (!uri.scheme && schema.format === 'uri') {
-                errorMessage = l10n.t('URI with a scheme is expected.');
-              }
-            } catch (e: unknown) {
-              errorMessage = e instanceof Error ? e.message : String(e);
-            }
-          }
+          const errorMessage: string | undefined = validateURI(value, schema.format === 'uri-reference');
           if (errorMessage) {
             validationResult.problems.push({
               location: { offset: node.offset, length: node.length },
