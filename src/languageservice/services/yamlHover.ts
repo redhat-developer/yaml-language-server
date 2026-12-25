@@ -11,7 +11,7 @@ import type { Hover, MarkupContent, Position } from 'vscode-languageserver-types
 import { MarkupKind, Range } from 'vscode-languageserver-types';
 import { URI } from 'vscode-uri';
 import type { Node } from 'yaml';
-import { isAlias, isMap, isSeq, stringify as stringifyYAML } from 'yaml';
+import { isAlias, isMap, isPair, isSeq, Pair, stringify as stringifyYAML } from 'yaml';
 import type { ASTNode, ObjectASTNode, PropertyASTNode } from '../jsonLanguageTypes.js';
 import type { JSONSchema } from '../jsonSchema.js';
 import { setKubernetesParserOption } from '../parser/isKubernetes.js';
@@ -245,12 +245,18 @@ export class YAMLHover {
       return null;
     }
 
-    // Keep existing merge previews for map values. Other targets may contain aliases
-    // defined outside the preview, so render those references without expanding them.
-    const value =
-      node?.type === 'property' && node.valueNode?.type === 'object' && node.valueNode.internalNode === target
-        ? this.resolveMergeKeys(node.valueNode, doc)
-        : target;
+    const parent = doc.getParent(target);
+    let value: unknown = target;
+    if (isPair(parent) && parent.key === target) {
+      // Show the whole entry for an anchored key without changing the cached document.
+      const key = target.clone() as Node;
+      delete key.anchor;
+      value = new Pair(key, parent.value);
+    } else if (node?.type === 'property' && node.valueNode?.type === 'object' && node.valueNode.internalNode === target) {
+      value = this.resolveMergeKeys(node.valueNode, doc);
+    }
+
+    // Nested aliases may refer to anchors outside the preview.
     const preview = stringifyYAML(value, { verifyAliasOrder: false });
     return {
       contents: { kind: MarkupKind.Markdown, value: '```yaml\n' + preview + '```' },

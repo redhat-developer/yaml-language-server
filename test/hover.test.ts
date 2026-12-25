@@ -71,13 +71,21 @@ describe('Hover Tests', () => {
   describe('Alias hover', () => {
     const hover = new YAMLHover(new YAMLSchemaService(async () => '{}'));
 
-    it('previews the anchored key over just the alias', async () => {
+    it('previews the entire anchored key and value over just the alias', async () => {
       hover.configure({ hover: true, hoverAnchor: true });
       const document = setupSchemaIDTextDocument('&anchor-name complex:\n  nested:\n    content: meow\n\nroot: *anchor-name\n');
       const result = await hover.doHover(document, Position.create(4, 8));
 
       assert.strictEqual(document.getText(result.range), '*anchor-name');
-      assert.match((result.contents as MarkupContent).value, /complex/);
+      assert.strictEqual((result.contents as MarkupContent).value, '```yaml\ncomplex:\n  nested:\n    content: meow\n```');
+    });
+
+    it('previews only the value when the anchor follows the key', async () => {
+      hover.configure({ hover: true, hoverAnchor: true });
+      const document = setupSchemaIDTextDocument('config: &config {nested: meow}\nroot: *config');
+      const result = await hover.doHover(document, Position.create(1, 7));
+
+      assert.strictEqual((result.contents as MarkupContent).value, '```yaml\nnested: meow\n```');
     });
 
     it('previews an alias in a sequence and stops at the end of the token', async () => {
