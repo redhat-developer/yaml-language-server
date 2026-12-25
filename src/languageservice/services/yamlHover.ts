@@ -11,7 +11,7 @@ import type { Hover, MarkupContent, Position } from 'vscode-languageserver-types
 import { MarkupKind, Range } from 'vscode-languageserver-types';
 import { URI } from 'vscode-uri';
 import type { Node } from 'yaml';
-import { isAlias, isMap, isSeq, stringify as stringifyYAML } from 'yaml';
+import { isAlias, isMap, isPair, isSeq, Pair, stringify as stringifyYAML } from 'yaml';
 import type { ASTNode, ObjectASTNode, PropertyASTNode } from '../jsonLanguageTypes.js';
 import type { JSONSchema } from '../jsonSchema.js';
 import { setKubernetesParserOption } from '../parser/isKubernetes.js';
@@ -20,6 +20,7 @@ import type { IApplicableSchema } from '../parser/schemaValidation/baseValidator
 import { yamlDocumentsCache } from '../parser/yaml-documents.js';
 import type { SingleYAMLDocument } from '../parser/yamlParser07.js';
 import type { Telemetry } from '../telemetry.js';
+import { TextBuffer } from '../utils/textBuffer.js';
 import { matchOffsetToDocument } from '../utils/arrUtils.js';
 import { toYamlStringScalar } from '../utils/yamlScalar.js';
 import type { LanguageSettings } from '../yamlLanguageService.js';
@@ -74,6 +75,12 @@ export class YAMLHover {
   private async getHover(document: TextDocument, position: Position, doc: SingleYAMLDocument): Promise<Hover | null> {
     const offset = document.offsetAt(position);
     let node = doc.getNodeFromOffset(offset);
+    if (this.shouldHoverAnchor) {
+      const aliasHover = this.getAliasHover(document, position, doc, node);
+      if (aliasHover) {
+        return aliasHover;
+      }
+    }
     if (
       !node ||
       ((node.type === 'object' || node.type === 'array') && offset > node.offset + 1 && offset < node.offset + node.length - 1)
@@ -219,6 +226,42 @@ export class YAMLHover {
       return createHover(result_1);
     }
     return null;
+  }
+
+  private getAliasHover(document: TextDocument, position: Position, doc: SingleYAMLDocument, node: ASTNode): Hover | null {
+    const buffer = new TextBuffer(document);
+    if (!buffer.getLineContent(position.line).includes('*')) {
+      return null;
+    }
+
+    // The JSON AST replaces aliases with their targets, losing the alias token's range.
+    const offset = document.offsetAt(position);
+    const [alias] = doc.getNodeFromPosition(offset, buffer);
+    if (!isAlias(alias) || offset < alias.range[0] || offset >= alias.range[1]) {
+      return null;
+    }
+    const target = alias.resolve(doc.internalDocument);
+    if (!target) {
+      return null;
+    }
+
+    const parent = doc.getParent(target);
+    let value: unknown = target;
+    if (isPair(parent) && parent.key === target) {
+      // Show the whole entry for an anchored key without changing the cached document.
+      const key = target.clone() as Node;
+      delete key.anchor;
+      value = new Pair(key, parent.value);
+    } else if (node?.type === 'property' && node.valueNode?.type === 'object' && node.valueNode.internalNode === target) {
+      value = this.resolveMergeKeys(node.valueNode, doc);
+    }
+
+    // Nested aliases may refer to anchors outside the preview.
+    const preview = stringifyYAML(value, { verifyAliasOrder: false });
+    return {
+      contents: { kind: MarkupKind.Markdown, value: '```yaml\n' + preview + '```' },
+      range: Range.create(document.positionAt(alias.range[0]), document.positionAt(alias.range[1])),
+    };
   }
 
   /**

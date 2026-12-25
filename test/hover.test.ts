@@ -68,6 +68,54 @@ describe('Hover Tests', () => {
     });
   }
 
+  describe('Alias hover', () => {
+    const hover = new YAMLHover(new YAMLSchemaService(async () => '{}'));
+
+    it('previews the entire anchored key and value over just the alias', async () => {
+      hover.configure({ hover: true, hoverAnchor: true });
+      const document = setupSchemaIDTextDocument('&anchor-name complex:\n  nested:\n    content: meow\n\nroot: *anchor-name\n');
+      const result = await hover.doHover(document, Position.create(4, 8));
+
+      assert.strictEqual(document.getText(result.range), '*anchor-name');
+      assert.strictEqual((result.contents as MarkupContent).value, '```yaml\ncomplex:\n  nested:\n    content: meow\n```');
+    });
+
+    it('previews only the value when the anchor follows the key', async () => {
+      hover.configure({ hover: true, hoverAnchor: true });
+      const document = setupSchemaIDTextDocument('config: &config {nested: meow}\nroot: *config');
+      const result = await hover.doHover(document, Position.create(1, 7));
+
+      assert.strictEqual((result.contents as MarkupContent).value, '```yaml\nnested: meow\n```');
+    });
+
+    it('previews an alias in a sequence and stops at the end of the token', async () => {
+      hover.configure({ hover: true, hoverAnchor: true });
+      const document = setupSchemaIDTextDocument('- &items [one, two]\n- *items # note\n');
+      const result = await hover.doHover(document, Position.create(1, 2));
+
+      assert.strictEqual(document.getText(result.range), '*items');
+      assert.match((result.contents as MarkupContent).value, /one, two/);
+      assert.strictEqual(await hover.doHover(document, Position.create(1, 8)), null);
+    });
+
+    it('keeps the merged map preview when narrowing the alias range', async () => {
+      hover.configure({ hover: true, hoverAnchor: true });
+      const document = setupSchemaIDTextDocument('base: &base {foo: 1}\nconfig: &config {<<: *base, bar: 2}\nref: *config');
+      const result = await hover.doHover(document, Position.create(2, 6));
+
+      assert.strictEqual(document.getText(result.range), '*config');
+      assert.match((result.contents as MarkupContent).value, /foo: 1\nbar: 2/);
+    });
+
+    it('does not preview unresolved aliases or aliases when hoverAnchor is disabled', async () => {
+      const document = setupSchemaIDTextDocument('a: &value text\nb: *value\nc: *missing');
+      hover.configure({ hover: true, hoverAnchor: false });
+      assert.strictEqual(await hover.doHover(document, Position.create(1, 4)), null);
+      hover.configure({ hover: true, hoverAnchor: true });
+      assert.strictEqual(await hover.doHover(document, Position.create(2, 4)), null);
+    });
+  });
+
   describe('Hover', function () {
     it('Hover on key on root', async () => {
       schemaProvider.addSchema(SCHEMA_ID, {
