@@ -19,7 +19,9 @@ import type { ValidationHandler } from './validationHandlers.js';
 export class SettingsHandler {
   private schemaSettings: SchemasSettings[] | undefined;
   private settingsVersion = 0;
+  private appliedVersion = 0;
   private releaseItemLimit?: () => void;
+  private pushedSettings?: Settings;
 
   constructor(
     private readonly connection: Connection,
@@ -38,16 +40,43 @@ export class SettingsHandler {
         this.telemetry.sendError('yaml.settings.error', err);
       }
     }
-    this.connection.onDidChangeConfiguration(() => this.pullConfiguration());
+    this.connection.onDidChangeConfiguration(({ settings }) => {
+      if (!this.yamlSettings.hasConfigurationCapability) {
+        this.setMaxItemsComputed(settings?.yaml);
+        // A store loaded before the first settings is the default one, load the client's own instead.
+        if (!this.pushedSettings && settings?.yaml?.schemaStore?.url) {
+          this.yamlSettings.schemaStoreSettings = [];
+        }
+        const http = { proxyStrictSSL: true, ...settings?.http };
+        this.pushedSettings = this.toSettings(settings?.yaml, http, settings?.['[yaml]'], settings?.editor);
+      }
+      return this.refreshConfiguration();
+    });
+  }
+
+  /**
+   * Pulls the settings from the client. A client that does not support `workspace/configuration`
+   * only sends them with `workspace/didChangeConfiguration`, so the last ones it sent are used instead,
+   * or the defaults until it sends any.
+   */
+  async refreshConfiguration(): Promise<void> {
+    if (this.yamlSettings.hasConfigurationCapability) {
+      return this.pullConfiguration();
+    }
+    const settings = this.pushedSettings ?? this.toSettings(undefined, { proxyStrictSSL: true }, undefined, undefined);
+    return this.trackConfiguration(this.setConfiguration(settings));
   }
 
   /**
    *  The server pull the 'yaml', 'http.proxy', 'http.proxyStrictSSL', '[yaml]' settings sections
    */
   pullConfiguration(): Promise<void> {
-    const configurationPullPromise = this.getClientSettings().then((settings) => this.setConfiguration(settings));
-    this.yamlSettings.configurationPullPromise = configurationPullPromise.catch(() => undefined);
-    return configurationPullPromise;
+    return this.trackConfiguration(this.getClientSettings().then((settings) => this.setConfiguration(settings)));
+  }
+
+  private trackConfiguration(configurationPromise: Promise<void>): Promise<void> {
+    this.yamlSettings.configurationPullPromise = configurationPromise.catch(() => undefined);
+    return configurationPromise;
   }
 
   private async getClientSettings(): Promise<Settings> {
@@ -64,15 +93,10 @@ export class SettingsHandler {
         { section: '[yaml]' },
         { section: 'editor' },
       ]);
-      if (version === this.settingsVersion && yaml) {
-        this.yamlSettings.maxItemsComputed = Math.trunc(Math.max(0, Number(yaml.maxItemsComputed))) || 5000;
+      if (version === this.settingsVersion) {
+        this.setMaxItemsComputed(yaml);
       }
-      return {
-        yaml,
-        http: { proxy: http?.proxy ?? '', proxyStrictSSL: http?.proxyStrictSSL ?? false },
-        yamlEditor,
-        vscodeEditor,
-      };
+      return this.toSettings(yaml, http, yamlEditor, vscodeEditor);
     } finally {
       // Symbols and folds do not need to wait for the SchemaStore catalog.
       if (version === this.settingsVersion) {
@@ -83,7 +107,28 @@ export class SettingsHandler {
     }
   }
 
+  private setMaxItemsComputed(yaml?: Settings['yaml']): void {
+    if (yaml) {
+      this.yamlSettings.maxItemsComputed = Math.trunc(Math.max(0, Number(yaml.maxItemsComputed))) || 5000;
+    }
+  }
+
+  private toSettings(
+    yaml: Settings['yaml'],
+    http: Partial<Settings['http']> | undefined,
+    yamlEditor: Settings['yamlEditor'],
+    vscodeEditor: Settings['vscodeEditor']
+  ): Settings {
+    return {
+      yaml,
+      http: { proxy: http?.proxy ?? '', proxyStrictSSL: http?.proxyStrictSSL ?? false },
+      yamlEditor,
+      vscodeEditor,
+    };
+  }
+
   private async setConfiguration(settings: Settings): Promise<void> {
+    const version = ++this.appliedVersion;
     requestLight.configure(settings.http && settings.http.proxy, settings.http && settings.http.proxyStrictSSL);
 
     this.yamlSettings.specificValidatorPaths = [];
@@ -195,6 +240,10 @@ export class SettingsHandler {
     }
 
     await this.setSchemaStoreSettingsIfNotSet();
+    // Newer settings arrived while the catalog was loading, they are applied by their own call.
+    if (version !== this.appliedVersion) {
+      return;
+    }
     this.updateConfiguration();
     if (this.yamlSettings.useSchemaSelectionRequests) {
       this.connection.sendNotification(SchemaSelectionRequests.schemaStoreInitialized, {});
@@ -242,7 +291,13 @@ export class SettingsHandler {
     if (this.yamlSettings.schemaStoreEnabled && !schemaStoreIsSet) {
       try {
         const schemaStore = await this.getSchemaStoreMatchingSchemas(schemaStoreUrl);
-        this.yamlSettings.schemaStoreSettings = schemaStore.schemas;
+        // The settings may have turned the store off or moved it while it was loading.
+        if (
+          this.yamlSettings.schemaStoreEnabled &&
+          schemaStoreUrl === (this.yamlSettings.schemaStoreUrl || JSON_SCHEMASTORE_URL)
+        ) {
+          this.yamlSettings.schemaStoreSettings = schemaStore.schemas;
+        }
       } catch {
         // ignore
       }

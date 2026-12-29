@@ -48,7 +48,7 @@ export class YAMLServerInit {
       }
       // need to call this after connection initialized
       this.settingsHandler.registerHandlers();
-      this.settingsHandler.pullConfiguration();
+      this.settingsHandler.refreshConfiguration();
     });
   }
 
