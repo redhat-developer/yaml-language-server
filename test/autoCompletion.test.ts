@@ -5,6 +5,7 @@
 
 import { describe, it, before, beforeEach, afterEach } from 'node:test';
 
+import type { JSONSchema } from '../src/languageservice/jsonSchema.js';
 import type { TestCustomSchemaProvider } from './utils/testHelper.js';
 import { caretPosition, SCHEMA_ID, setupLanguageService, setupSchemaIDTextDocument, toFsPath } from './utils/testHelper.js';
 import assert from 'assert';
@@ -95,6 +96,22 @@ describe('Auto Completion Tests', () => {
           createExpectedCompletion('name', 'name: ', 0, 0, 0, 0, 10, 2, {
             documentation: '',
           })
+        );
+      });
+
+      it('Autocomplete when the schema of another property is not an object or a boolean', async () => {
+        schemaProvider.addSchema(SCHEMA_ID, {
+          type: 'object',
+          properties: {
+            type: 'object',
+            level: { enum: ['low', 'high'] },
+          },
+        } as unknown as JSONSchema);
+        const content = 'type: server\nlevel: ';
+        const result = await parseSetup(content, content.length);
+        assert.deepEqual(
+          result.items.map((item) => item.label),
+          ['low', 'high']
         );
       });
 
