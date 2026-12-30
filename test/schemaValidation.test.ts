@@ -2626,6 +2626,37 @@ option: local
       });
     }
 
+    it('schema should validate email format', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, { type: 'string', format: 'email' });
+      for (const value of [
+        'joe.bloggs+tag@example.com',
+        '"joe@bloggs"@example.com',
+        '""@example.com',
+        'joe@localhost',
+        'joe@[127.0.0.1]',
+        'joe@[IPv6:::1]',
+      ]) {
+        expect(await parseSetup(JSON.stringify(value)), value).to.be.empty;
+      }
+      for (const value of [
+        'joe.bloggs',
+        '@example.com',
+        'joe@',
+        'joe..bloggs@example.com',
+        'joé@example.com',
+        'joe@bloggs@example.com',
+        'joe@-example.com',
+        'joe@example-.com',
+        'joe@[127.0.0.300]',
+        'joe@[IPv6:1::2::3]',
+      ]) {
+        const result = await parseSetup(JSON.stringify(value));
+        expect(result, value).to.have.lengthOf(1);
+        assert.deepStrictEqual(result[0].message, 'String is not an e-mail address.');
+      }
+      expect(telemetry.messages).to.be.empty;
+    });
+
     it('schema should validate ipv6 format - Negative Case', async () => {
       const schema = {
         type: 'array',

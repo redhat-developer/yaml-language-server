@@ -139,6 +139,38 @@ function isValidDate(value: string): boolean {
   return day !== 31 || ![4, 6, 9, 11].includes(month);
 }
 
+const ipv4Pattern = /^((25[0-5]|(2[0-4]|1\d|[1-9]|)\d)\.?\b){4}$/;
+
+function isValidIPv6(value: string): boolean {
+  const lastGroup = value.slice(value.lastIndexOf(':') + 1);
+  // Some browser URL parsers accept leading zeroes in embedded IPv4 octets.
+  const hasPaddedIPv4Octet = lastGroup.includes('.') && /(?:^|\.)0\d/.test(lastGroup);
+  // Filter out URL delimiters and whitespace before parsing the address as a bracketed host.
+  return !hasPaddedIPv4Octet && !/[^0-9a-f:.]/i.test(value) && URL.canParse(`http://[${value}]/`);
+}
+
+// An unquoted local part, a quoted one, and a domain name, as in the Mailbox rule of RFC 5321 section 4.1.2.
+const emailDotString = /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/i;
+const emailQuotedString = /^"([ !#-[\]-~]|\\[ -~])*"$/;
+const emailDomain = /^(?!-)[a-z0-9-]+(?<!-)(\.(?!-)[a-z0-9-]+(?<!-))*$/i;
+
+function isValidEmail(value: string): boolean {
+  // A quoted local part can contain an @, a domain cannot.
+  const at = value.lastIndexOf('@');
+  const localPart = value.slice(0, Math.max(at, 0));
+  if (!emailDotString.test(localPart) && !emailQuotedString.test(localPart)) {
+    return false;
+  }
+
+  const domain = value.slice(at + 1);
+  const addressLiteral = /^\[(ipv6:)?(.*)]$/i.exec(domain);
+  if (addressLiteral) {
+    const address = addressLiteral[2];
+    return addressLiteral[1] ? isValidIPv6(address) : ipv4Pattern.test(address);
+  }
+  return emailDomain.test(domain);
+}
+
 export const formats: Record<string, { errorMessage: string; validator: { test(value: string): boolean } }> = {
   'color-hex': {
     errorMessage: l10n.t('Invalid color format. Use #RGB, #RGBA, #RRGGBB or #RRGGBBAA.'),
@@ -162,24 +194,15 @@ export const formats: Record<string, { errorMessage: string; validator: { test(v
   },
   email: {
     errorMessage: l10n.t('String is not an e-mail address.'),
-    validator:
-      /^(([^<>()[\]\\.,;:\s@"]+(\.[^<>()[\]\\.,;:\s@"]+)*)|(".+"))@((\[[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}])|(([a-zA-Z\-0-9]+\.)+[a-zA-Z]{2,}))$/,
+    validator: { test: isValidEmail },
   },
   ipv4: {
     errorMessage: l10n.t('String does not match IPv4 format.'),
-    validator: /^((25[0-5]|(2[0-4]|1\d|[1-9]|)\d)\.?\b){4}$/,
+    validator: ipv4Pattern,
   },
   ipv6: {
     errorMessage: l10n.t('String does not match IPv6 format.'),
-    validator: {
-      test(value) {
-        const lastGroup = value.slice(value.lastIndexOf(':') + 1);
-        // Some browser URL parsers accept leading zeroes in embedded IPv4 octets.
-        const hasPaddedIPv4Octet = lastGroup.includes('.') && /(?:^|\.)0\d/.test(lastGroup);
-        // Filter out URL delimiters and whitespace before parsing the address as a bracketed host.
-        return !hasPaddedIPv4Octet && !/[^0-9a-f:.]/i.test(value) && URL.canParse(`http://[${value}]/`);
-      },
-    },
+    validator: { test: isValidIPv6 },
   },
 };
 
