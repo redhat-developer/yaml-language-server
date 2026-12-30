@@ -206,6 +206,29 @@ animals: [dog , cat , mouse]  `;
         TextEdit.replace(Range.create(2, 9, 2, 27), `\n  - dog \n  - cat \n  - mouse`),
       ]);
     });
+
+    it('should keep the nesting when converting nested flow collections', () => {
+      const yaml = 'foo:\n  bar: {location: canada, cab: 15}\n  animals: [dog, cat]\n';
+      const doc = setupTextDocument(yaml);
+      const diagnostics = [
+        createExpectedError('Flow style mapping is forbidden', 1, 7, 1, 34, DiagnosticSeverity.Error, 'YAML', 'flowMap'),
+        createExpectedError('Flow style sequence is forbidden', 2, 11, 2, 21, DiagnosticSeverity.Error, 'YAML', 'flowSeq'),
+      ];
+      const params: CodeActionParams = {
+        context: CodeActionContext.create(diagnostics),
+        range: undefined,
+        textDocument: TextDocumentIdentifier.create(TEST_URI),
+      };
+      const actions = new YamlCodeActions(clientCapabilities);
+      const result = actions.getCodeAction(doc, params);
+      expect(result).to.have.lengthOf(2);
+      expect(result[0].edit.changes[TEST_URI]).deep.equal([
+        TextEdit.replace(Range.create(1, 7, 1, 34), '\n    location: canada\n    cab: 15'),
+      ]);
+      expect(result[1].edit.changes[TEST_URI]).deep.equal([
+        TextEdit.replace(Range.create(2, 11, 2, 21), '\n    - dog\n    - cat'),
+      ]);
+    });
   });
 
   describe('Map Key Order', () => {

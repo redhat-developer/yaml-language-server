@@ -92,4 +92,31 @@ describe('Flow style rewriter', () => {
     expect(result).not.to.be.null;
     expect(result).to.deep.equals(`  location: some `);
   });
+
+  it('should keep the nesting of a nested flow style map', () => {
+    const doc = setupTextDocument('foo:\n  bar: { location: canada, cab: 15}');
+    const yamlDoc = documents.getYamlDocument(doc);
+
+    const node = yamlDoc.documents[0].getNodeFromOffset(12);
+    const result = writer.write(node);
+    expect(result).to.equal('\n    location: canada\n    cab: 15');
+  });
+
+  it('should keep the nesting of a nested flow style sequence', () => {
+    const doc = setupTextDocument('foo:\n  bar:\n    animals: [dog, cat]');
+    const yamlDoc = documents.getYamlDocument(doc);
+
+    const node = yamlDoc.documents[0].getNodeFromOffset(25);
+    const result = writer.write(node);
+    expect(result).to.equal('\n      - dog\n      - cat');
+  });
+
+  it('should keep the nesting of a flow style map inside a sequence item', () => {
+    const doc = setupTextDocument('- foo: { location: canada, cab: 15}');
+    const yamlDoc = documents.getYamlDocument(doc);
+
+    const node = yamlDoc.documents[0].getNodeFromOffset(7);
+    const result = writer.write(node);
+    expect(result).to.equal('\n    location: canada\n    cab: 15');
+  });
 });
