@@ -25,7 +25,7 @@ Schema validation supports JSON Schema `draft-04`, `draft-07`, `2019-09`, and `2
    - Completes scalar nodes with schema defaults when defaults are available
 4. **Hover**:
    - Shows schema descriptions for YAML nodes when descriptions are available
-   - Shows anchor information when `yaml.hoverAnchor` is enabled
+   - Shows anchor and alias information when `yaml.hoverAnchor` is enabled
    - Shows schema source information when `yaml.hoverSchemaSource` is enabled
 5. **Formatting**:
    - Formats YAML documents
@@ -48,7 +48,7 @@ The server supports the following settings supplied by LSP clients:
 - `yaml.format.trailingComma`: Specify if trailing commas should be used in JSON-like segments of the YAML. Defaults to `true`.
 - `yaml.validate`: Enable/disable validation feature. Defaults to `true`.
 - `yaml.hover`: Enable/disable hover. Defaults to `true`.
-- `yaml.hoverAnchor`: Enable/disable hover feature for anchors. Defaults to `true`.
+- `yaml.hoverAnchor`: Enable/disable hover feature for anchors and aliases. Defaults to `true`.
 - `yaml.hoverSchemaSource`: Enable/disable showing the schema source in hover tooltips. Defaults to `true`.
 - `yaml.completion`: Enable/disable autocompletion. Defaults to `true`.
 - `yaml.disableDefaultProperties`: Disable adding not required properties with default values into completion text. Defaults to `false`.
