@@ -11,6 +11,7 @@ import { setImmediate } from 'node:timers/promises';
 
 import * as chai from 'chai';
 import request from 'request-light';
+import type { XHRResponse } from 'request-light';
 import type { Connection, RemoteClient, RemoteWorkspace } from 'vscode-languageserver';
 import { CancellationToken, CancellationTokenSource, createConnection } from 'vscode-languageserver/node';
 import { CodeLensRefreshRequest } from 'vscode-languageserver-protocol';
@@ -89,6 +90,92 @@ describe('Settings Handlers Tests', () => {
 
     settingsHandler.registerHandlers();
     assert.equal(register.mock.callCount(), 1);
+  });
+
+  describe('client without workspace/configuration support', () => {
+    let settingsHandler: SettingsHandler;
+    let onDidChangeConfiguration: Mock<Connection['onDidChangeConfiguration']>;
+
+    beforeEach(async () => {
+      settingsState.hasConfigurationCapability = false;
+      onDidChangeConfiguration = mock.fn();
+      connection.onDidChangeConfiguration = onDidChangeConfiguration;
+      settingsHandler = new SettingsHandler(
+        connection,
+        languageService as unknown as LanguageService,
+        settingsState,
+        validationHandler as unknown as ValidationHandler,
+        {} as Telemetry
+      );
+      await settingsHandler.registerHandlers();
+    });
+
+    async function changeConfiguration(settings: unknown): Promise<void> {
+      await onDidChangeConfiguration.mock.calls[0].arguments[0]({ settings });
+    }
+
+    it('should use the settings sent with workspace/didChangeConfiguration', async () => {
+      await changeConfiguration({
+        yaml: {
+          schemas: { 'https://example.com/schema.json': 'test.yaml' },
+          schemaStore: { enable: false },
+          maxItemsComputed: 10,
+        },
+      });
+
+      assert.equal(workspaceStub.getConfiguration.mock.callCount(), 0);
+      assert.deepEqual(settingsState.schemaConfigurationSettings, [
+        { fileMatch: ['test.yaml'], uri: 'https://example.com/schema.json' },
+      ]);
+      assert.equal(settingsState.maxItemsComputed, 10);
+    });
+
+    it('should accept a notification without settings', async () => {
+      settingsState.schemaStoreEnabled = false;
+
+      await changeConfiguration(null);
+
+      assert.equal(workspaceStub.getConfiguration.mock.callCount(), 0);
+      assert.deepEqual(settingsState.schemaConfigurationSettings, []);
+    });
+
+    const catalog = {
+      responseText: JSON.stringify({ schemas: [{ url: 'https://example.com/a.json', fileMatch: ['a.yaml'] }] }),
+    } as XHRResponse;
+
+    it('should load the default schema store when the client never sends settings', async () => {
+      const configure = mock.method(request, 'configure', () => undefined);
+      xhrStub.mock.mockImplementation(async () => catalog);
+
+      await settingsHandler.refreshConfiguration();
+
+      assert.equal(workspaceStub.getConfiguration.mock.callCount(), 0);
+      assert.equal(settingsState.schemaStoreSettings.length, 1);
+      assert.deepEqual(configure.mock.calls[0].arguments, ['', true]);
+    });
+
+    it('should load the store URL sent after the default store was loaded', async () => {
+      xhrStub.mock.mockImplementation(async () => catalog);
+      await settingsHandler.refreshConfiguration();
+
+      await changeConfiguration({ yaml: { schemaStore: { enable: true, url: 'https://example.com/own-catalog.json' } } });
+
+      assert.equal(xhrStub.mock.calls.at(-1).arguments[0].url, 'https://example.com/own-catalog.json');
+    });
+
+    it('should drop a schema store that loads after the settings turned it off', async () => {
+      let loadCatalog: () => void;
+      xhrStub.mock.mockImplementation(() => new Promise((resolve) => (loadCatalog = () => resolve(catalog))));
+      const configure = mock.method(languageService, 'configure');
+
+      const startup = settingsHandler.refreshConfiguration();
+      await changeConfiguration({ yaml: { schemaStore: { enable: false } } });
+      loadCatalog();
+      await startup;
+
+      assert.deepEqual(settingsState.schemaStoreSettings, []);
+      assert.equal(configure.mock.callCount(), 1);
+    });
   });
 
   it('should request CodeLens refresh after schema settings update if client supports it', async () => {

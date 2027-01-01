@@ -47,7 +47,7 @@ export class NotificationHandlers {
   private schemaAssociationNotificationHandler(associations: Record<string, string[]> | SchemaConfiguration[]): void {
     this.yamlSettings.schemaAssociations = associations;
     this.yamlSettings.specificValidatorPaths = [];
-    this.settingsHandler.pullConfiguration().catch((error) => console.log(error));
+    this.settingsHandler.refreshConfiguration().catch((error) => console.log(error));
   }
 
   /**
