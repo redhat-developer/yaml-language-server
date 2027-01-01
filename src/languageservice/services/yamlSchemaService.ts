@@ -37,6 +37,7 @@ import { asSchema } from '../parser/schemaValidation/baseValidator.js';
 import { SchemaPriority } from '../yamlLanguageService.js';
 import { autoDetectKubernetesSchema } from './k8sSchemaUtil.js';
 import { CRD_CATALOG_URL, EMPTY_SCHEMA_URL, isKubernetes, normalizeId, normalizeSchemaDraftUri } from '../utils/schemaUrls.js';
+import { isRecord } from '../utils/objects.js';
 import * as Strings from '../utils/strings.js';
 
 const schemaDraftCache = new Map<string, SchemaDraft>();
@@ -733,7 +734,8 @@ export class YAMLSchemaService implements IJSONSchemaService {
         errors = validateAgainstMetaSchema(toValidate, metaSchema.schema, schemaURL);
       } catch (e) {
         // A cyclic schema (recursive YAML aliases) cannot be serialized for validation.
-        console.warn(l10n.t("Schema '{0}' could not be fully validated: {1}", loc, e.message));
+        const message = isRecord(e) && typeof e.message === 'string' ? e.message : String(e);
+        console.warn(l10n.t("Schema '{0}' could not be fully validated: {1}", loc, message));
         return;
       }
       if (errors.length) {
@@ -1799,13 +1801,7 @@ export class YAMLSchemaService implements IJSONSchemaService {
       }
       return new UnresolvedSchema(schemaContent, errors);
     } catch (error) {
-      const { code } = error;
-      const message = toLoadErrorReason(error);
-      const errorCode = ErrorCode.SchemaResolveError + (typeof code === 'number' && code < 0x10000 ? code : 0);
-      const errorMessage = message
-        ? l10n.t("Unable to load schema from '{0}': {1}.", toDisplayString(url), message)
-        : l10n.t("Unable to load schema from '{0}'.", toDisplayString(url));
-      return new UnresolvedSchema(<JSONSchema>{}, [toDiagnostic(errorMessage, errorCode, url)]);
+      return schemaLoadError(url, error);
     }
   }
 
@@ -1815,7 +1811,7 @@ export class YAMLSchemaService implements IJSONSchemaService {
         const schemaContent = parse(content);
         return new UnresolvedSchema(schemaContent, []);
       } catch (yamlError) {
-        const errorMessage = l10n.t("Unable to parse content from '{0}': {1}.", toDisplayString(url), yamlError);
+        const errorMessage = l10n.t("Unable to parse content from '{0}': {1}.", toDisplayString(url), String(yamlError));
         return new UnresolvedSchema(<JSONSchema>{}, [toDiagnostic(errorMessage, ErrorCode.SchemaResolveError, url)]);
       }
     } catch (error) {
@@ -1855,7 +1851,7 @@ export class YAMLSchemaService implements IJSONSchemaService {
       ]);
     } else {
       let content = undefined;
-      let caughtError = undefined;
+      let caughtError: unknown;
       try {
         content = await this.requestService(schemaUri);
       } catch (e) {
@@ -1863,13 +1859,7 @@ export class YAMLSchemaService implements IJSONSchemaService {
       }
       if (!content) {
         if (caughtError) {
-          const { code } = caughtError;
-          const message = toLoadErrorReason(caughtError);
-          const errorCode = ErrorCode.SchemaResolveError + (typeof code === 'number' && code < 0x10000 ? code : 0);
-          const errorMessage = message
-            ? l10n.t("Unable to load schema from '{0}': {1}.", toDisplayString(schemaUri), message)
-            : l10n.t("Unable to load schema from '{0}'.", toDisplayString(schemaUri));
-          unresolvedSchema = new UnresolvedSchema(<JSONSchema>{}, [toDiagnostic(errorMessage, errorCode, schemaUri)]);
+          unresolvedSchema = schemaLoadError(schemaUri, caughtError);
         } else {
           const errorMessage = l10n.t("Unable to load schema from '{0}': No content.", toDisplayString(schemaUri));
           unresolvedSchema = new UnresolvedSchema(<JSONSchema>{}, [
@@ -2014,13 +2004,23 @@ function toDisplayString(url: string): string {
   return url;
 }
 
+function schemaLoadError(uri: string, error: unknown): UnresolvedSchema {
+  const code = isRecord(error) ? error.code : undefined;
+  const errorCode = ErrorCode.SchemaResolveError + (typeof code === 'number' && code < 0x10000 ? code : 0);
+  const reason = toLoadErrorReason(error);
+  const message = reason
+    ? l10n.t("Unable to load schema from '{0}': {1}.", toDisplayString(uri), reason)
+    : l10n.t("Unable to load schema from '{0}'.", toDisplayString(uri));
+  return new UnresolvedSchema({}, [toDiagnostic(message, errorCode, uri)]);
+}
+
 /**
  * Extracts a concise, human-readable reason from a schema request failure.
  * @param error the value thrown by the request, an Error or a string
  * @returns the reason to report, or an empty string when none can be determined
  */
 export function toLoadErrorReason(error: unknown): string {
-  const err = error as { message?: unknown; code?: unknown } | undefined;
+  const err = isRecord(error) ? error : undefined;
   let message = typeof err?.message === 'string' ? err.message : String(error ?? '');
 
   const errorSplit = message.split('Error: ');
