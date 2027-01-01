@@ -1352,7 +1352,7 @@ export abstract class BaseValidator {
           validationResult.propertiesValueMatches++;
         }
       } else {
-        (propertySchemaRef as JSONSchema).url = schema.url ?? originalSchema.url;
+        if (propertySchemaRef && typeof propertySchemaRef === 'object') propertySchemaRef.url = schema.url ?? originalSchema.url;
         const propertyValidationResult = new ValidationResult(isKubernetes);
         this.validateNode(child, propertySchemaRef as JSONSchema, schema, propertyValidationResult, matchingSchemas, options);
         validationResult.mergePropertyMatch(propertyValidationResult, false);

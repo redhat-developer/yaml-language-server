@@ -858,6 +858,22 @@ describe('Validation Tests', () => {
         )
       );
     });
+
+    it('Should keep validating when the schema of another property is not an object or a boolean', async () => {
+      schemaProvider.addSchema(SCHEMA_ID, {
+        type: 'object',
+        properties: {
+          type: 'object',
+          port: { type: 'number' },
+        },
+      } as unknown as JSONSchema);
+      const result = await parseSetup('type: server\nport: abc');
+      assert.deepStrictEqual(
+        result.map((diagnostic) => diagnostic.message),
+        ['Incorrect type. Expected "number".']
+      );
+      expect(telemetry.messages).to.be.empty;
+    });
   });
 
   describe('Array tests', () => {
