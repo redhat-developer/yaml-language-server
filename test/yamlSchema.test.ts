@@ -77,6 +77,17 @@ type: object
     );
   });
 
+  it('preserves the numeric code and message of a rejected schema request', async () => {
+    requestServiceStub.mock.mockImplementation(() => Promise.reject({ code: 404, message: 'Not Found' }));
+    const service = new SchemaService.YAMLSchemaService(requestServiceStub, workspaceContext);
+    const uri = 'https://example.com/schema.json';
+
+    const result = await service.loadSchema(uri);
+
+    assert.equal(result.errors[0].code, ErrorCode.SchemaResolveError + 404);
+    assert.equal(result.errors[0].message, `Unable to load schema from '${uri}': Not Found.`);
+  });
+
   it('Error while loading yaml should keep the underlying reason', async () => {
     requestServiceStub.mock.mockImplementation(() => Promise.reject(new Error('Request failed with status code 429')));
     const service = new SchemaService.YAMLSchemaService(requestServiceStub, workspaceContext);

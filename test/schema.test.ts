@@ -6,6 +6,7 @@ import type * as JsonSchema from '../src/languageservice/jsonSchema.js';
 import requestLight from 'request-light';
 import type { SchemaDeletions } from '../src/languageservice/services/yamlSchemaService.js';
 import { MODIFICATION_ACTIONS } from '../src/languageservice/services/yamlSchemaService.js';
+import { isRecord } from '../src/languageservice/utils/objects.js';
 import { EMPTY_SCHEMA_URL, DEFAULT_KUBERNETES_SCHEMA_VERSION } from '../src/languageservice/utils/schemaUrls.js';
 import { expect } from 'chai';
 import { ServiceSetup } from './utils/serviceSetup.js';
@@ -54,7 +55,8 @@ const schemaRequestServiceForURL = async (uri: string): Promise<string> => {
     const response = await requestLight.xhr({ url: uri, followRedirects: 5, headers });
     return response.responseText;
   } catch (error) {
-    throw error.responseText || error.toString();
+    const responseText = isRecord(error) ? error.responseText : undefined;
+    throw responseText || String(error);
   }
 };
 

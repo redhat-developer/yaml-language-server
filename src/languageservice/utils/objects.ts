@@ -65,6 +65,10 @@ export function isNumber(val: unknown): val is number {
   return typeof val === 'number';
 }
 
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
 export function isDefined(val: unknown): val is object | string | number | boolean {
   return typeof val !== 'undefined';
 }
