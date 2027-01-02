@@ -393,6 +393,114 @@ address:
       });
     });
 
+    describe('local references in embedded resources', () => {
+      const ROOT_URI = 'https://example.com/schema/order';
+
+      afterEach(() => {
+        schemaProvider.deleteSchema(ROOT_URI);
+      });
+
+      it('resolves a JSON pointer against the embedded resource', async () => {
+        schemaProvider.addSchemaWithUri(ROOT_URI, ROOT_URI, {
+          $schema: 'https://json-schema.org/draft/2020-12/schema',
+          $id: ROOT_URI,
+          properties: {
+            item: {
+              $id: 'https://example.com/schema/item',
+              properties: { count: { $ref: '#/$defs/value' } },
+              $defs: { value: { type: 'integer' } },
+            },
+          },
+          $defs: { value: { type: 'string' } },
+        });
+
+        expect(await parseSetup('item:\n  count: 1', ROOT_URI)).to.be.empty;
+        const result = await parseSetup('item:\n  count: one', ROOT_URI);
+        expect(result).to.have.length(1);
+        expect(result[0].message).to.include('Incorrect type. Expected "integer".');
+      });
+
+      it('resolves "#" to the embedded resource', async () => {
+        schemaProvider.addSchemaWithUri(ROOT_URI, ROOT_URI, {
+          $schema: 'https://json-schema.org/draft/2020-12/schema',
+          $id: ROOT_URI,
+          properties: {
+            tree: {
+              $id: 'https://example.com/schema/tree',
+              type: 'object',
+              properties: { child: { $ref: '#' } },
+            },
+          },
+          additionalProperties: false,
+        });
+
+        expect(await parseSetup('tree:\n  child:\n    child: {}', ROOT_URI)).to.be.empty;
+        const result = await parseSetup('tree:\n  child: leaf', ROOT_URI);
+        expect(result).to.have.length(1);
+        expect(result[0].message).to.include('Incorrect type.');
+      });
+
+      it('resolves a pointer that only exists in the document root', async () => {
+        schemaProvider.addSchemaWithUri(ROOT_URI, ROOT_URI, {
+          $schema: 'https://json-schema.org/draft/2020-12/schema',
+          $id: ROOT_URI,
+          properties: {
+            item: {
+              $id: 'https://example.com/schema/item',
+              properties: { count: { $ref: '#/$defs/value' } },
+            },
+          },
+          $defs: { value: { type: 'integer' } },
+        });
+
+        expect(await parseSetup('item:\n  count: 1', ROOT_URI)).to.be.empty;
+        const result = await parseSetup('item:\n  count: one', ROOT_URI);
+        expect(result).to.have.length(1);
+        expect(result[0].message).to.include('Incorrect type. Expected "integer".');
+      });
+
+      it('resolves a pointer in the referenced document when another one has the same $id', async () => {
+        const otherUri = 'https://example.com/schema/other';
+        const sharedId = 'https://example.com/schema/shared';
+        schemaProvider.addSchemaWithUri(ROOT_URI, ROOT_URI, {
+          $id: sharedId,
+          properties: { b: { $ref: otherUri } },
+          definitions: { i: { type: 'string' } },
+        });
+        schemaProvider.addSchemaWithUri(otherUri, otherUri, {
+          $id: sharedId,
+          properties: { n: { $ref: '#/definitions/i' }, child: { $ref: '#' } },
+          definitions: { i: { type: 'integer' } },
+        });
+
+        try {
+          expect(await parseSetup('b:\n  child:\n    n: 1', ROOT_URI)).to.be.empty;
+          const result = await parseSetup('b:\n  child:\n    n: x', ROOT_URI);
+          expect(result).to.have.length(1);
+          expect(result[0].message).to.include('Incorrect type. Expected "integer".');
+        } finally {
+          schemaProvider.deleteSchema(otherUri);
+        }
+      });
+
+      it('resolves "#" next to an $id to the document root in draft-07', async () => {
+        schemaProvider.addSchemaWithUri(ROOT_URI, ROOT_URI, {
+          $schema: 'http://json-schema.org/draft-07/schema#',
+          $id: ROOT_URI,
+          type: 'object',
+          properties: {
+            a: { $id: 'https://example.com/schema/a', $ref: '#' },
+            n: { type: 'integer' },
+          },
+        });
+
+        expect(await parseSetup('a:\n  n: 1', ROOT_URI)).to.be.empty;
+        const result = await parseSetup('a:\n  n: x', ROOT_URI);
+        expect(result).to.have.length(1);
+        expect(result[0].message).to.include('Incorrect type. Expected "integer".');
+      });
+    });
+
     describe('cross-dialect behavior', () => {
       describe('ref sibling semantics across dialects', () => {
         const ROOT_URI = 'https://example.com/schema/root';

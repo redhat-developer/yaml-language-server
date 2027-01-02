@@ -1390,7 +1390,15 @@ export class YAMLSchemaService implements IJSONSchemaService {
 
           // local $ref or $dynamicRef
           if (!seenRefs.has(ref)) {
-            _merge(next, parentSchema, nodeBaseUri, frag, isDynamicRef && !!currentDynamicScope);
+            // keep parentSchema when nodeBaseUri is the referrer's ($recursiveAnchor), or an $id shared with another document
+            const resourceRoot =
+              nodeBaseUri === recursiveAnchorBase || nodeBaseUri === parentSchema._baseUri
+                ? undefined
+                : resourceIndexByUri.get(nodeBaseUri)?.root;
+            // some bundled schemas use pointers relative to the document instead of the embedded resource
+            const section = resourceRoot && _findSection(resourceRoot, frag, nodeBaseUri);
+            const sourceRoot = section !== undefined && section !== next ? resourceRoot : parentSchema;
+            _merge(next, sourceRoot, nodeBaseUri, frag, isDynamicRef && !!currentDynamicScope);
             seenRefs.add(ref);
           }
         }
